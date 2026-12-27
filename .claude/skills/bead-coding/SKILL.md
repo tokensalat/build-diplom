@@ -6,7 +6,7 @@ user-invocable: false
 
 # Coding a bead
 
-1. Run `show`. `requested_work` is your task: implement the plan, fix the findings of a failed review (the planner may have added tests for them: make those pass), follow the planner's instruction, fix triaged bot findings and failed checks (`untrusted_bot_output`), or repair the suite after a rebase. If it is absent, check the commits that are there and finish.
+1. Run `show`. `requested_work` is your task: implement the plan, fix the findings of a failed review (the planner may have added tests for them: make those pass), follow the planner's instruction, or repair the suite after a rebase. If it is absent, check the commits that are there and finish.
 2. Run `git status` and `git log` in WORKTREE: an earlier attempt may have left partial work. Continue it.
 3. Read the files you change and their callers in one batched call. `map` names where to start; it is an unverified lead. Make the smallest change that does the task properly, in the style of the code around it. Fix causes, not symptoms. Do not special-case the tests.
 4. Add a changelog entry if the project keeps a changelog.
@@ -26,4 +26,4 @@ Stuck rounds are limited to two per issue; a third ends the run.
 
 ## When you are stuck
 
-Use `stuck` with what you tried. A wrong finding or a CI failure that no code change can fix is also `stuck`: explain why. Do not make a pretend change. You cannot end the run yourself; only the planner can.
+Use `stuck` with what you tried. A wrong finding or a failure that no code change can fix is also `stuck`: explain why. Do not make a pretend change. You cannot end the run yourself; only the planner can.

@@ -1,8 +1,8 @@
 export const meta = {
   name: 'jodel',
-  description: 'Take one bead from issue to green PR: scout, plan, challenge, failing tests, implementation, review, rebase, PR, bot fixes. Never merges. Usage: /jodel [--base <branch>] <issue-id> [extra guidance], or /jodel [--base <branch>] -- <implementation instruction>. Not for small fixes (one file, clear cause): do those directly.',
+  description: 'Take one bead from issue to a reviewed commit in its own worktree: scout, plan, challenge, failing tests, implementation, review. Never pushes, opens a PR or merges. Usage: /jodel [--base <branch>] <issue-id> [extra guidance], or /jodel [--base <branch>] -- <implementation instruction>. Not for small fixes (one file, clear cause): do those directly.',
   phases: [
-    { title: 'Setup' }, { title: 'Scout' }, { title: 'Plan and tests' }, { title: 'Implement' }, { title: 'Review' }, { title: 'PR' },
+    { title: 'Setup' }, { title: 'Scout' }, { title: 'Plan and tests' }, { title: 'Implement' }, { title: 'Review' },
   ],
 }
 
@@ -15,19 +15,16 @@ const STEPS = {
   decide: ['bead-planner', 'Plan and tests', 'The coder is stuck. Read the reason, then record exactly one decision: tests (you change the tests yourself), instruct (the coder gets your change text), or stop. Do not edit production code.'],
   code: ['bead-coder', 'Implement', 'Do the requested_work that "show" reports. End with done, or with stuck and the reason if you cannot get there.'],
   review: ['bead-reviewer', 'Review', 'Review the branch, try to break it, check every test diff against the plan, and record the review.'],
-  rebase: ['bead-pr', 'PR', 'Run the "rebase" step.'],
-  pr: ['bead-pr', 'PR', 'Run the "pr" step: push the branch, open the PR if there is none, record it.'],
-  watch: ['bead-pr', 'PR', 'Run the "watch" step once. It blocks for up to 9 minutes; do not repeat it.'],
-  triage: ['bead-pr', 'PR', 'Run the "triage" step for the failed checks and bot findings.'],
+  rebase: ['bead-pr', 'Review', 'Run the "rebase" step.'],
 }
 const SUMMARY = {
   type: 'object',
   required: ['next', 'run', 'seq', 'tool'],
   properties: {
-    next: { type: 'string', enum: ['plan', 'challenge', 'tests', 'decide', 'code', 'review', 'rebase', 'pr', 'watch', 'triage', 'ready', 'merged', 'stop', 'recommend', 'finish', 'merge'] },
+    next: { type: 'string', enum: ['plan', 'challenge', 'tests', 'decide', 'code', 'review', 'rebase', 'ready', 'merged', 'stop', 'recommend', 'finish', 'merge'] },
     reason: { type: 'string' }, run: { type: 'string' }, seq: { type: 'integer' }, tool: { type: 'string' },
-    adhoc: { type: 'boolean' }, repo: { type: 'string' }, worktree: { type: 'string' }, state_file: { type: 'string' }, issue_file: { type: 'string' }, pr: { type: 'string' }, report: { type: 'string' },
-    reviews: { type: 'integer' }, pr_reviews: { type: 'integer' }, bot_fix_rounds: { type: 'integer' }, test_requests: { type: 'integer' },
+    adhoc: { type: 'boolean' }, repo: { type: 'string' }, worktree: { type: 'string' }, state_file: { type: 'string' }, issue_file: { type: 'string' }, report: { type: 'string' },
+    reviews: { type: 'integer' }, later_reviews: { type: 'integer' }, test_requests: { type: 'integer' },
   },
 }
 const MAX_STEPS = 40 // backstop; the real limits are counted per issue in bead.mjs
@@ -38,7 +35,7 @@ if (typeof input === 'string' && /^\s*[[{"]/.test(input)) try { input = JSON.par
 if (Array.isArray(input)) input = input.join(' ')
 else if (input && typeof input === 'object') input = (input.id ?? input.issue) ? `${input.id ?? input.issue} ${input.guidance ?? input.prompt ?? ''}` : ''
 input = String(input ?? '').trim()
-// "--base <branch>" first: the branch on origin to start from and open the PR against.
+// "--base <branch>" first: the branch on origin to start from and merge into.
 const [, base = ''] = /^--base[\s=]+([A-Za-z0-9_][A-Za-z0-9._\/-]*)(?=\s|$)/.exec(input) ?? []
 if (base) input = input.replace(/^--base[\s=]+\S+\s*/, '')
 // "-- <instruction>" works without a bead. The id comes from the text, so the same instruction resumes.
@@ -67,7 +64,7 @@ async function step(agentType, phaseTitle, label, prompt) {
   } catch (e) { error = String(e?.message ?? e) }
 }
 
-let s = await step('bead-pr', 'Setup', 'start', `In the current repository run exactly this command. If the environment variable CLAUDE_CONFIG_DIR is set, put its value in place of ~/.claude; change nothing else.\nnode ~/.claude/skills/bead-state/bead.mjs start ${id}${base && ` base=${base}`}${encoded}`)
+let s = await step('bead-pr', 'Setup', 'start', `In the current repository run exactly this command. If the environment variable CLAUDE_CONFIG_DIR is set, put its value in place of ~/.claude; change nothing else. It may install dependencies: give the Bash call a timeout of 600000 ms.\nnode ~/.claude/skills/bead-state/bead.mjs start ${id}${base && ` base=${base}`}${encoded}`)
 
 // Before the first plan only. The scout just saves the planner some searching, so its failure is ignored.
 let scouted = ''
@@ -98,10 +95,10 @@ return {
   status: done ? 'ready' : s?.next === 'merged' ? 'already_merged' : 'stopped',
   issue: id,
   reason: error ?? (s ? (s.next === 'stop' ? s.reason : STEPS[s.next] ? 'step_cap' : s.next) : 'agent_failed'),
-  pr: s?.pr, worktree: s?.worktree, state_file: s?.state_file,
-  reviews: s?.reviews, pr_reviews: s?.pr_reviews, bot_fix_rounds: s?.bot_fix_rounds, test_requests: s?.test_requests,
+  worktree: s?.worktree, state_file: s?.state_file,
+  reviews: s?.reviews, later_reviews: s?.later_reviews, test_requests: s?.test_requests,
   report: s?.report,
-  what_next: done ? `Look at the PR, then run /jodel-merge ${id}`
+  what_next: done ? `Look at the commits in the worktree, then run /jodel-merge ${id}`
     : limit ? `Read the report. To allow another set of rounds, run this yourself in your own terminal, not through Claude:\ncd "${s.repo}" && node "${s.tool}" human-reset ${id}\nThen run /jodel ${id} again.`
     : 'See the README section for this reason. /jodel can be run again and resumes from the state file.',
 }

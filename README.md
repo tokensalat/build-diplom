@@ -4,21 +4,21 @@
 >
 > Frei nach Loriot
 
-A workflow for [Claude Code](https://claude.com/claude-code) that takes one issue to a green pull request. Several agents plan, test, implement and review it, and a script checks every step. Merging is a separate command that only you start.
+A workflow for [Claude Code](https://claude.com/claude-code) that takes one issue to a reviewed commit in its own git worktree. Several agents plan, test, implement and review it, and a script checks every step. Merging is a separate command that only you start.
 
 ## Commands
 
 | Command | What it does |
 | :- | :- |
-| `/jodel <issue>` | Works on the issue until its PR is green. Never merges. |
+| `/jodel <issue>` | Works on the issue until a reviewed commit is in its worktree. Never pushes, opens a PR or merges. |
 | `/jodel -- <instruction>` | The same without an issue, so `bd` is not needed. |
-| `/jodel-merge <issue>` | Checks the PR again, merges it and cleans up. |
+| `/jodel-merge <issue> [instructions]` | Merges that branch into your local base branch and cleans up. Pushes only if you ask. |
 
 An issue is a [beads](https://github.com/gastownhall/beads) issue, read with `bd`.
 
 ## Install
 
-You need `node` 18+, `git` 2.40+, `gh` 2.48+ (signed in), `bd`, and a repository with a remote `origin` and at least one CI check (or `"ci": false` in the config file).
+You need `node` 18+, `git` 2.40+, `bd`, and a repository with a remote `origin`.
 
     git clone https://github.com/tokensalat/build-diplom && cd build-diplom
     mkdir -p ~/.claude/workflows ~/.claude/agents ~/.claude/skills
@@ -41,7 +41,7 @@ Merge this into the existing `~/.claude/settings.json`; do not replace the file.
         "allow": ["Bash(node ~/.claude/skills/bead-state/bead.mjs *)",
                   "Bash(node \"/home/you/.claude/skills/bead-state/bead.mjs\" *)"] } }
 
-The first step uses the `~` path and later steps the absolute one, hence two rules. You may also want to allow a repository's test command, `git push` and `gh pr create`. The tool itself fetches, rebases, and runs `bd close` and `bd create`; push, PR creation and merge are always plain visible commands.
+The first step uses the `~` path and later steps the absolute one, hence two rules. You may also want to allow a repository's test command. The tool itself fetches, rebases, moves the local base branch on `/jodel-merge`, and runs `bd close` and `bd create`; a push is always a plain visible command.
 
 Nothing is added to a repository's tracked files. State and worktrees go to `.claude/state/` and `.claude/worktrees/` in its main checkout. If they are not ignored yet, the tool lists them in that clone's `.git/info/exclude`.
 
@@ -55,24 +55,29 @@ Nothing is added to a repository's tracked files. State and worktrees go to `.cl
 
 **Config file.** Optional `.claude/diplom.json` in the repository's main checkout. All keys are optional (`risky_paths` is described under [Judging runs](#judging-runs)):
 
-    { "base": "release-2", "build": "npm run build", "test": "npm test", "ci": false }
+    { "base": "release-2", "setup": "npm ci --prefer-offline", "build": "npm run build", "test": "npm test" }
 
 | Key | Effect |
 | :- | :- |
 | `base` | Works like `--base`, which wins over it. Fixed for an issue once its worktree exists. |
+| `setup` | Runs in each new worktree, and again after a rebase, to install what git does not carry, such as `node_modules`. Its output must be ignored by git. A failure stops the run. |
 | `test` | The gate test command, instead of the one the planner would pick. It must run new test files too. |
 | `build` | Runs before the tests at every gate. A failed build counts as red. |
-| `ci` | `false` if the repository has no CI: no checks are waited for or required, also by `/jodel-merge`. Default `true`. |
 
-`risky_paths`, `test`, `build` and `ci` are read live, so a change also reaches issues in progress. Any other key is refused.
+`risky_paths`, `setup`, `test` and `build` are read live, so a change also reaches issues in progress. Any other key is refused.
 
-**Base branch.** The default is `origin/master` if it exists, else the default branch of `origin`. `--base <branch>` picks another branch on `origin` to start from and to open the PR against. It cannot change once the worktree exists.
+**Base branch.** The default is `master` if `origin` has it, else the default branch of `origin`. `--base <branch>` picks another one. Work starts from your local branch when it is ahead of `origin`, so it includes what you merged but have not pushed, else from `origin`'s. If the two have diverged, the tool stops until you bring the local one up to date. The base cannot change once the worktree exists.
 
-**Extra guidance.** The first word is the issue; the rest, up to 4000 characters, is guidance for every role in `/jodel`. It is saved in the state file, so later runs still follow it. New text on a later run is added, and where entries disagree the last one counts; to drop earlier guidance, say so. It reaches steps that have not run yet: it does not reopen a recorded plan or tests, and does nothing by itself on an issue that is ready or stopped at a limit. It cannot change roles, limits, gates or the test-change protocol. `/jodel-merge` takes only an issue id.
+**Extra guidance.** The first word is the issue; the rest, up to 4000 characters, is guidance for every role in `/jodel`. It is saved in the state file, so later runs still follow it. New text on a later run is added, and where entries disagree the last one counts; to drop earlier guidance, say so. It reaches steps that have not run yet: it does not reopen a recorded plan or tests, and does nothing by itself on an issue that is ready or stopped at a limit. It cannot change roles, limits, gates or the test-change protocol. The instructions of `/jodel-merge` are separate and not saved.
 
 **Without an issue.** The instruction can have at most 4000 characters. The run is named `task-<words>-<hash>`; resume it with that id or the same text, and merge it with `/jodel-merge <that id>`. Follow-ups are listed in the report, not filed, and no next issue is recommended.
 
-**Merging.** `/jodel-merge` also closes the issue, removes the worktree, files follow-ups and recommends the next issue.
+**Merging.** `/jodel-merge` rebases the branch if the base moved, runs the gate tests, fast-forwards your local base branch, closes the issue, removes the worktree, files follow-ups and recommends the next issue. If the rebase conflicts, the tests are red or the result needs a new review, it leaves the base branch as it was; run `/jodel` again, then `/jodel-merge`.
+
+    /jodel-merge bd-12 push it
+    /jodel-merge bd-12 squash into one commit and keep the worktree
+
+Instructions can ask for three things: push the base branch afterwards, merge as one commit, keep the worktree. Anything else, such as opening a PR, force-pushing, skipping tests or another target branch, is refused before anything happens. To get a PR instead, push `bead/<issue>` and open it yourself.
 
 ## How it works
 
@@ -81,14 +86,14 @@ Nothing is added to a repository's tracked files. State and worktrees go to `.cl
 3. **Tests:** written first, and they must fail.
 4. **Code:** the coder may not change the tests without approval.
 5. **Review:** by Opus.
-6. **PR:** rebase, CI and bot fixes until green.
+6. **Rebase:** only if the base moved.
 
 | Role | Model | Agent |
 | :- | :- | :- |
 | Search the code before the first plan | Haiku | `scout` (read-only) |
 | Plan, tests, decisions on a stuck coder, next issue | Sonnet | `bead-planner` |
 | Implement and fix | Haiku | `bead-coder` (skills `bead-state`, `bead-coding`) |
-| Rebase, PR, CI, triage, merge, clean-up | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
+| Rebase, merge, clean-up, push | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
 | Challenge the plan, review | Opus | `bead-reviewer` (no Edit or Write tool) |
 
 The workflow scripts cannot touch files, so the gates live in `.claude/skills/bead-state/bead.mjs`. It derives the next step from the state file plus git, and refuses any step out of order.
@@ -109,20 +114,17 @@ A red gate run is repeated once. If the repeat is green, the run goes on and the
 
 A rebase keeps the review only if the result equals what git merges on its own, changelogs aside, and the gate tests are green. A resolved conflict or any fix goes back to Opus.
 
-## Green means
+## Ready means
 
-At least one check exists, all have finished, none failed or was cancelled; 3 minutes have then passed for bots to comment; every bot comment is fixed or dismissed with a reason; Opus passed exactly this commit. A repo without CI checks therefore stops with `ci_timeout`, unless the config file says `"ci": false`; then the first two conditions do not apply.
+Opus passed exactly this commit (or it was rebased without any change of its own), the gate tests are green and the branch contains the base branch. No CI and no review bot has seen it, and the gate tests are not the full suite unless the plan or the config says so.
 
 ## Limits
 
 Counted per issue:
 
-- 3 Opus reviews before the PR is opened. After two failed ones the planner plans again with a different design.
-- 2 Opus reviews after it. They cover every change made then: bot fixes, CI fixes, and conflicts or breakage from a rebase. Unused reviews from before the PR do not carry over.
-- 2 bot-fix rounds. Failed CI checks count as bot findings. A finding to fix after round 2 stops the run.
+- 3 Opus reviews up to the first pass. After two failed ones the planner plans again with a different design.
+- 2 Opus reviews after it. They cover every change made then: conflicts or breakage from a rebase. Unused reviews do not carry over.
 - 2 stuck rounds. A coder that cannot finish records `stuck`; the planner decides each one. The third stops the run.
-
-Waiting for CI: 4 waits of up to 9 minutes per run.
 
 ### Resetting a limit
 
@@ -142,11 +144,10 @@ Running the same command again always resumes; finished steps are not redone.
 
 | reason | what to do |
 | :- | :- |
-| `review_limit`, `pr_review_limit`, `bot_fix_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/jodel` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch, its PR and the state file. |
-| `ci_timeout` | Look at CI, run `/jodel` again. |
-| `pr_closed`, `pr_merged`, `pr_head_moved` | Someone changed the PR. Merged: run `/jodel-merge`. Otherwise reopen it or restore its head, then run `/jodel`. |
-| `not_ready`, `head_not_reviewed`, `new_bot_findings`, `not_green`, `not_mergeable`, `changes_requested` | `/jodel-merge` did nothing. Fix the cause or run `/jodel` (it handles new findings, red CI and conflicts). |
-| `not_merged` | The merge was blocked or is queued. Run the printed command yourself, then `/jodel-merge` again for the clean-up. |
+| `review_limit`, `later_review_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/jodel` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch and the state file. |
+| `not_ready`, `merge_conflict`, `not_green`, `needs_review` | `/jodel-merge` left the base branch alone. Run `/jodel`, then `/jodel-merge`. |
+| `not_merged` | The local base branch could not be moved, usually because your checkout has changes in the same files. Commit or stash them, run `/jodel-merge` again. |
+| `unsupported_instructions` | Nothing happened. Ask only for push, squash or keep. |
 | `cleanup_incomplete` | Merged, but something is left, such as a dirty worktree. Fix it, run `/jodel-merge` again. |
 | anything else | A role gave up or a gate refused; the text says why. Fix it, run again. |
 
@@ -167,13 +168,13 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | `stuck` | Haiku | the coder's reason it cannot finish; may say a test is wrong |
 | `decision` | Sonnet | the planner's answer: `tests` (it changed the tests), `instruct` or `stop` |
 | `done` | Haiku | commit with green gate tests and no unapproved test edits; optional `changes` |
+| `setup` | tool | a successful `setup` command and its duration |
 | `gate` | tool | HEAD and command of each green gate run; `flaky` holds the first run's tail when a rerun was needed |
 | `review` | Opus | commit, pass, summary if failed, findings, follow-ups |
 | `rebase` | Haiku | from, to, whether the review carries over, problems |
-| `pr`, `watch`, `triage` | Haiku | PR number and head; CI and bot findings; verdict per finding |
 | `stop` | any | reason and detail |
 | `reset` | you | the limit that was hit and what was used |
-| `merge_check`, `merged`, `followup`, `finished` | Haiku | `/jodel-merge` progress |
+| `merged`, `followup`, `finished` | Haiku | `/jodel-merge` progress; `merged` has the commit and base branch. Its `run` record has `squash` and `keep` |
 
 ## Judging runs
 
@@ -203,14 +204,13 @@ To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pa
 
 - Test protection is per file. Tests inside source files are only checked by Opus. Approving an edit opens that file; Opus checks the content.
 - An agent with a shell could forge the state file. The gates stop mistakes, not sabotage.
-- Bot comments that arrive after the 3 minutes are caught by `/jodel-merge`, not `/jodel`.
 
 ## Development
 
 node check.mjs
     node --test .claude/skills/bead-state/bead.test.mjs
 
-Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with fake `gh` and `bd`.
+Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with a fake `bd`.
 
 ## License
 

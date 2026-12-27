@@ -12,11 +12,7 @@ import { isatty } from 'node:tty'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const MAX_REVIEWS = 3, MAX_PR_REVIEWS = 2, MAX_BOT_ROUNDS = 2, MAX_TEST_REQUESTS = 2
-const MAX_WAITS = 4 // watch calls per run, each at most WATCH_MS
-const WATCH_MS = +(process.env.BEAD_WATCH_MS ?? 540_000) // below the 10-minute Bash limit
-const SETTLE_MS = +(process.env.BEAD_SETTLE_MS ?? 180_000) // time bots get to comment after CI ends
-const POLL_MS = +(process.env.BEAD_POLL_MS ?? 20_000)
+const MAX_REVIEWS = 3, MAX_LATER_REVIEWS = 2, MAX_TEST_REQUESTS = 2
 const CHANGELOG = '[Cc][Hh][Aa][Nn][Gg][Ee][Ll][Oo][Gg]*'
 // Size caps in JSON characters, so that what agents read back stays short.
 const MAX_MAP = 4000, MAX_PROBE = 1000, MAX_CHANGES = 2000, MAX_SKIP = 2000
@@ -46,8 +42,6 @@ const ISSUE_FILE = join(MAIN, '.claude/state', `${id}.issue.txt`) // for the sco
 const WT = join(MAIN, '.claude/worktrees', `bead-${id}`)
 const BRANCH = `bead/${id}`
 const git = (...a) => sh('git', a, { cwd: WT })
-const gh = (...a) => JSON.parse(sh('gh', a))
-const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 const input = () => { try { return JSON.parse(readFileSync(0, 'utf8')) } catch (e) { refuse(`stdin is not valid JSON: ${e.message}`) } }
 // For a step whose input is optional: a terminal or empty stdin means none.
 const optionalInput = () => {
@@ -89,12 +83,23 @@ function append(type, data = {}) {
 // ---- git facts ----------------------------------------------------------------------
 const head = () => git('rev-parse', 'HEAD')
 const names = out => out.split('\0').filter(Boolean)
-const fetchMaster = () => { git('fetch', '-q', 'origin', BASE); return git('rev-parse', `origin/${BASE}`) }
-const isAncestor = (a, b) => sh('git', ['merge-base', '--is-ancestor', a, b], { cwd: WT, ok: [0, 1] }).status === 0
+const tip = ref => sh('git', ['rev-parse', '-q', '--verify', ref], { ok: [0, 1] }).stdout.trim()
+const isAncestor = (a, b) => sh('git', ['merge-base', '--is-ancestor', a, b], { ok: [0, 1] }).status === 0
+// Work starts from, and merges into, the local base branch when it is ahead of origin: a merge is not pushed
+// unless asked, and the next issue must still build on it.
+function baseRef() {
+  const local = `refs/heads/${BASE}`, remote = `refs/remotes/origin/${BASE}`
+  if (!tip(local)) return remote
+  if (!tip(remote) || isAncestor(remote, local)) return local
+  if (isAncestor(local, remote)) return remote
+  refuse(`local ${BASE} and origin/${BASE} have diverged; bring ${BASE} up to date first`)
+}
+const fetchBase = () => sh('git', ['fetch', '-q', 'origin', BASE])
+const forkPoint = () => git('merge-base', 'HEAD', baseRef())
 const rebasing = () => ['rebase-merge', 'rebase-apply'].some(d => existsSync(git('rev-parse', '--path-format=absolute', '--git-path', d)))
 const requireClean = () => { const s = git('status', '--porcelain'); if (s) refuse(`worktree is not clean; commit your change or delete stray files:\n${s}`) }
 // The tree a purely mechanical move of `commit` from oldBase to the current base would give.
-const movedTree = (commit, oldBase) => sh('git', ['merge-tree', '--write-tree', `--merge-base=${oldBase}`, commit, git('merge-base', 'HEAD', `origin/${BASE}`)], { cwd: WT, ok: [0, 1] }).stdout.split('\n')[0]
+const movedTree = (commit, oldBase) => sh('git', ['merge-tree', '--write-tree', `--merge-base=${oldBase}`, commit, forkPoint()], { cwd: WT, ok: [0, 1] }).stdout.split('\n')[0]
 // Test files whose content is not what the planner committed and no approval covers.
 // ponytail: per file. Tests living inside source files are invisible here; only Opus sees those.
 function unapproved(recs) {
@@ -120,18 +125,25 @@ function gatedSuite(recs) {
   return s
 }
 
+// Installs what git does not carry into a worktree, such as dependencies. Returns the output only if it failed.
+function runSetup() {
+  const { setup } = config()
+  if (!setup) return
+  const t0 = Date.now(), r = spawnSync('bash', ['-c', setup], { cwd: WT, encoding: 'utf8', maxBuffer: 1 << 28, timeout: 3_600_000 })
+  if (r.status !== 0) return `$ ${setup}\nexit ${r.status}\n${(r.stdout + r.stderr).slice(-2000)}`
+  append('setup', { command: setup, ms: Date.now() - t0 })
+}
+
 // ---- derived state ------------------------------------------------------------------
 const stop = reason => ({ next: 'stop', reason })
-const fixes = r => (r.type === 'triage' ? r.items.filter(i => i.verdict === 'fix') : [])
 // Limits count from the last human reset; everything else still sees the whole history.
 function used(recs) {
-  const from = recs.findLastIndex(r => r.type === 'reset') + 1, pr = recs.findIndex(r => r.type === 'pr')
-  const inPr = i => pr >= 0 && i > pr
+  const from = recs.findLastIndex(r => r.type === 'reset') + 1, passed = recs.findIndex(r => r.type === 'review' && r.pass)
+  const later = i => passed >= 0 && i > passed
   const n = f => recs.filter((r, i) => i >= from && f(r, i)).length
   return {
-    reviews: n((r, i) => r.type === 'review' && !inPr(i)),
-    pr_reviews: n((r, i) => r.type === 'review' && inPr(i)), // everything after the PR opened: bot, CI and conflict fixes
-    bot_fix_rounds: n(r => fixes(r).length > 0),
+    reviews: n((r, i) => r.type === 'review' && !later(i)),
+    later_reviews: n((r, i) => r.type === 'review' && later(i)), // after the first pass: conflicts and breakage from a rebase
     test_requests: n(r => r.type === 'request' || r.type === 'stuck'), // a stuck coder is a test-change request; legacy requests count too
   }
 }
@@ -156,7 +168,7 @@ function todo(recs) {
   for (const r of recs) {
     if (r.type === 'tests') { if (!TEST_ROUND(t)) t = r }
     else if (r.type === 'decision' && ['tests', 'instruct'].includes(r.action)) t = r
-    else if ((r.type === 'review' && !r.pass) || (r.type === 'rebase' && r.problems.length) || fixes(r).length) t = r
+    else if ((r.type === 'review' && !r.pass) || (r.type === 'rebase' && r.problems.length) ) t = r
     if (r.type === 'done') t = null
   }
   return t
@@ -185,76 +197,44 @@ function next(recs) {
   if (u.test_requests > MAX_TEST_REQUESTS) return stop('test_change_limit')
   if (pendingStuck(recs)) return { next: 'decide' }
   if (rebasing()) return { next: 'rebase' }
-  const t = todo(recs), h = head()
-  const spent = last(recs, 'pr') ? u.pr_reviews >= MAX_PR_REVIEWS && 'pr_review_limit' : u.reviews >= MAX_REVIEWS && 'review_limit'
+  const t = todo(recs), h = head(), passed = recs.some(r => r.type === 'review' && r.pass)
+  const spent = passed ? u.later_reviews >= MAX_LATER_REVIEWS && 'later_review_limit' : u.reviews >= MAX_REVIEWS && 'review_limit'
   if (t?.type === 'review' && spent) return stop(spent)
-  // Two failed reviews before a PR mean the approach is wrong: plan again rather than patch it.
-  if (t?.type === 'review' && !last(recs, 'pr') && failedSinceReset(recs) >= 2 && recs.findLastIndex(r => r.type === 'plan') < recs.indexOf(t)) return { next: 'plan' }
-  if (u.bot_fix_rounds > MAX_BOT_ROUNDS && t?.type === 'triage') return stop('bot_fix_limit')
+  // Two failed reviews before the first pass mean the approach is wrong: plan again rather than patch it.
+  if (t?.type === 'review' && !passed && failedSinceReset(recs) >= 2 && recs.findLastIndex(r => r.type === 'plan') < recs.indexOf(t)) return { next: 'plan' }
   if (TEST_ROUND(t) && !recs.slice(recs.indexOf(t) + 1).some(r => r.type === 'tests')) return { next: 'tests' }
   if (t || h !== recordedHead(recs)) return { next: 'code' }
-  if (!isAncestor(recs.findLast(r => r.master).master, h)) return { next: 'rebase' }
+  if (!isAncestor(baseRef(), h)) return { next: 'rebase' }
   if (reviewedHead(recs) !== h) return spent ? stop(spent) : { next: 'review' }
-  if (last(recs, 'pr')?.head !== h) return { next: 'pr' }
-  const sinceRun = recs.slice(recs.findLastIndex(r => r.type === 'run'))
-  const w = last(sinceRun, 'watch')
-  if (w?.head === h && w.ci !== 'pending') {
-    const handled = handledKeys(recs)
-    return w.ci === 'fail' || w.findings.some(f => !handled.has(f.key)) ? { next: 'triage' } : { next: 'ready' }
-  }
-  return sinceRun.filter(r => r.type === 'watch' && r.head === h && r.ci === 'pending').length >= MAX_WAITS ? stop('ci_timeout') : { next: 'watch' }
+  return { next: 'ready' }
 }
 function mergeNext(recs) {
   if (last(recs, 'finished')) return { next: 'recommend' }
   if (recs.at(-1).type === 'stop') return stop(recs.at(-1).reason)
   return { next: last(recs, 'merged') ? 'finish' : 'merge' }
 }
-const handledKeys = recs => new Set(recs.filter(r => r.type === 'triage').flatMap(r => r.items.map(i => i.key)))
 const followups = recs => recs.flatMap(r => r.followups ?? [])
 
 function summary() {
-  const recs = read(), pr = last(recs, 'pr'), merge = last(recs, 'run')?.workflow === 'merge'
+  const recs = read(), merge = last(recs, 'run')?.workflow === 'merge', merged = last(recs, 'merged')
   const n = merge ? mergeNext(recs) : next(recs)
   const s = { tool: fileURLToPath(import.meta.url), run, seq: recs.length, ...n, repo: MAIN, worktree: WT, state_file: FILE, ...used(recs) }
-  if (pr) s.pr = pr.url
+  if (merged?.commit) Object.assign(s, { commit: merged.commit, base: merged.into })
   if (taskOf(recs)) s.adhoc = true
   if (n.next === 'plan' && !last(recs, 'plan')) s.issue_file = ISSUE_FILE
-  if (n.next === 'merge') s.merge_command = recs.findLast(r => r.merge_command)?.merge_command
   if (['stop', 'ready', 'recommend'].includes(n.next)) s.report = report(recs)
   return s
 }
 function report(recs) {
-  const out = [], st = recs.findLast(r => ['stuck', 'request'].includes(r.type)), rev = last(recs, 'review'), w = last(recs, 'watch')
+  const out = [], st = recs.findLast(r => ['stuck', 'request'].includes(r.type)), rev = last(recs, 'review')
   for (const c of last(recs, 'plan')?.criteria ?? []) out.push(`criterion: ${c}`)
   if (recs.at(-1).type === 'stop' && recs.at(-1).detail) out.push(`detail: ${recs.at(-1).detail}`)
   if (rev && !rev.pass) for (const f of rev.findings) out.push(`last failed review: ${f.file ?? '-'}: ${f.problem}`)
   if (st) out.push(`last stuck: ${st.reason}${pendingStuck(recs) ? ' (undecided)' : ''}`)
-  if (w && w.ci !== 'pass') out.push(`ci: ${w.ci}${w.checks ? '' : ', no checks reported'} ${w.failed.map(f => f.name).join(', ')}`)
-  for (const r of recs) if (r.type === 'triage') for (const i of r.items) if (i.verdict === 'dismiss') out.push(`bot finding dismissed: ${i.key}: ${i.reason}`)
   for (const r of recs) if (r.type === 'reset') out.push(`limits reset by hand: ${r.ts} after ${r.limit}`)
   if (last(recs, 'finished')) for (const r of recs) if (r.type === 'followup') out.push(`follow-up filed: ${r.bead}: ${r.title}`)
   if (last(recs, 'finished') && taskOf(recs)) for (const f of followups(recs)) out.push(`follow-up, not filed: ${f.title}: ${f.description}`)
   return out.join('\n').slice(0, 6000)
-}
-
-// ---- GitHub -------------------------------------------------------------------------
-function observe(pr, recs) {
-  const view = gh('pr', 'view', String(pr.number), '--json', 'state,headRefOid,mergeable,reviewDecision')
-  const hasCi = config().ci !== false
-  let checks = []
-  if (hasCi) {
-    const c = sh('gh', ['pr', 'checks', String(pr.number), '--json', 'name,bucket,link'], { ok: [0, 1, 8] })
-    try { checks = JSON.parse(c.stdout) } catch { if (!/no checks/i.test(c.stderr)) refuse(`gh pr checks: ${c.stderr}`) }
-  }
-  const failed = checks.filter(k => ['fail', 'cancel'].includes(k.bucket))
-  const ci = !hasCi ? 'pass' : !checks.length || checks.some(k => k.bucket === 'pending') ? 'pending' : failed.length ? 'fail' : 'pass'
-  const api = path => gh('api', '--paginate', '--slurp', `repos/{owner}/{repo}/${path}`).flat()
-  const handled = handledKeys(recs)
-  const findings = [['inline', `pulls/${pr.number}/comments`], ['review', `pulls/${pr.number}/reviews`], ['comment', `issues/${pr.number}/comments`]]
-    .flatMap(([kind, path]) => api(path).filter(x => x.user?.type === 'Bot' && x.body?.trim()).map(x => ({
-      key: `${kind}:${x.id}:${x.updated_at ?? x.submitted_at}`, author: x.user.login, path: x.path, line: x.line, body: x.body.slice(0, 4000) })))
-    .filter(f => !handled.has(f.key))
-  return { view, ci, checks: checks.length, failed, findings }
 }
 
 // ---- commands -----------------------------------------------------------------------
@@ -267,7 +247,7 @@ const guard = want => {
 }
 const need = (cond, msg) => { if (!cond) refuse(msg) }
 const str = v => typeof v === 'string' && v.trim() !== ''
-function begin(workflow) {
+function begin(workflow, options = {}) {
   // Ignore our two folders in this clone only, so no repository needs a .gitignore change.
   for (const p of ['.claude/state/', '.claude/worktrees/']) if (sh('git', ['check-ignore', '-q', `${p}x`], { ok: [0, 1] }).status !== 0) {
     const info = join(sh('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'info')
@@ -276,7 +256,7 @@ function begin(workflow) {
   }
   run = randomBytes(4).toString('hex')
   mkdirSync(dirname(FILE), { recursive: true })
-  append('run', { workflow, session: process.env.CLAUDE_CODE_SESSION_ID, version: version(), config: config() })
+  append('run', { workflow, ...options, session: process.env.CLAUDE_CODE_SESSION_ID, version: version(), config: config() })
 }
 // One hash over the installed workflow, so that runs before and after a change to it can be told apart.
 function version() {
@@ -298,9 +278,8 @@ function config() {
   if (!existsSync(file)) return {}
   let c
   try { c = JSON.parse(readFileSync(file, 'utf8')) } catch (e) { refuse(`${file} is not valid JSON: ${e.message}`) }
-  need(c && typeof c === 'object' && !Array.isArray(c) && Object.entries(c).every(([k, v]) => k === 'ci' ? typeof v === 'boolean'
-    : k === 'risky_paths' ? Array.isArray(v) && v.every(repoPath) : ['base', 'test', 'build'].includes(k) && str(v)),
-    `${file}: only "base", "test", "build" (texts), "ci" (true or false) and "risky_paths" (a list of paths inside the repository) are allowed`)
+  need(c && typeof c === 'object' && !Array.isArray(c) && Object.entries(c).every(([k, v]) => k === 'risky_paths' ? Array.isArray(v) && v.every(repoPath) : ['base', 'setup', 'test', 'build'].includes(k) && str(v)),
+    `${file}: only "base", "setup", "test", "build" (texts) and "risky_paths" (a list of paths inside the repository) are allowed`)
   return c
 }
 
@@ -325,6 +304,30 @@ function skipRecord(plan, raw) {
     risky_paths: !risky || !files.length || matches.length > 0,
   }).filter(([, hit]) => hit).map(([name]) => name)
   return { ...s, criteria_count: plan.criteria.length, counted_files: files, risky_paths: risky ?? null, risky_matches: matches, vetoes }
+}
+
+// Rebases the branch on the base, or continues a stopped rebase, and records the result.
+// Changelog conflicts keep both sides mechanically.
+function rebaseOnto(recs) {
+  const going = rebasing()
+  if (!going) requireClean()
+  const attrs = join(tmpdir(), `bead-${id}-${run}.attributes`)
+  writeFileSync(attrs, `${CHANGELOG} merge=union\n`)
+  const r = sh('git', ['-c', `core.attributesFile=${attrs}`, 'rebase', ...(going ? ['--continue'] : [baseRef()])], { cwd: WT, ok: [0, 1] })
+  rmSync(attrs)
+  if (rebasing()) return { conflicts: git('diff', '--name-only', '--diff-filter=U'), output: (r.stdout + r.stderr).slice(-1500) }
+  need(r.status === 0, `rebase failed: ${r.stderr}`)
+  const from = recordedHead(recs), oldBase = git('merge-base', from, baseRef())
+  // The review carries over only if the result is what git merges on its own, changelogs aside.
+  const other = names(git('diff', '--no-renames', '--name-only', '-z', movedTree(from, oldBase), 'HEAD', '--', '.', `:(exclude,glob)**/${CHANGELOG}`))
+  const failed = runSetup() // the new base may bring other dependencies
+  const s = gatedSuite(recs), bad = unapproved(recs), problems = []
+  if (failed) problems.push(`the setup command failed after the rebase:\n${failed}`)
+  if (!s.green) problems.push(`the gate tests are red after the rebase:\n${s.tail}`)
+  if (bad.length) problems.push(`test files differ from the approved ones after the rebase: ${bad}`)
+  const carried = !other.length && !problems.length
+  append('rebase', { from, head: head(), carried, problems })
+  return { carried, problems }
 }
 
 const commands = {
@@ -358,15 +361,23 @@ const commands = {
     need(recs.some(r => r.type === 'worktree') || !(branch || existsSync(WT)), `${BRANCH} or ${WT} exists without state; remove it or restore the state file`)
     begin('bead')
     if (merged) return
+    if (existsSync(WT)) fetchBase()
     if (base && !recordedBase()) append('base', { branch: base })
     if (task && !taskOf(recs)) append('task', { text: task })
     if (guidance && guidance !== last(recs, 'guidance')?.text) append('guidance', { text: guidance })
     if (!last(recs, 'plan')) writeFileSync(ISSUE_FILE, (task ?? sh('bd', ['show', id])) + '\n')
     sh('git', ['worktree', 'prune'])
-    if (!existsSync(WT)) {
-      sh('git', ['fetch', '-q', 'origin', BASE])
+    const created = !existsSync(WT)
+    if (created) {
+      fetchBase()
       append('worktree', { path: WT, branch: BRANCH }) // before creating it, so a crash in between can resume
-      sh('git', ['worktree', 'add', '-q', ...(branch ? [WT, BRANCH] : ['--no-track', '-b', BRANCH, WT, `origin/${BASE}`])])
+      sh('git', ['worktree', 'add', '-q', ...(branch ? [WT, BRANCH] : ['--no-track', '-b', BRANCH, WT, baseRef()])])
+    }
+    // Once per worktree. A failed setup is tried again on the next run, as long as no work is recorded.
+    const now = read(), isSetUp = now.findLastIndex(r => r.type === 'setup') > now.findLastIndex(r => r.type === 'worktree')
+    if (created || (!isSetUp && !last(now, 'plan'))) {
+      const failed = runSetup()
+      need(!failed, `the setup command failed:\n${failed}`)
     }
   },
   plan() {
@@ -395,7 +406,7 @@ const commands = {
   tests() {
     const recs = guard('tests'), t = input(), p = last(recs, 'plan'), open = todo(recs), testRound = TEST_ROUND(open)
     requireClean()
-    const base = git('merge-base', 'HEAD', `origin/${BASE}`), commit = head(), from = testRound ? open.head : base
+    const base = forkPoint(), commit = head(), from = testRound ? open.head : base
     const all = names(git('diff', '--no-renames', '--name-only', '-z', from, commit))
     const tests = names(git('diff', '--no-renames', '--name-only', '-z', from, commit, '--', ...p.test_paths))
     need(all.length === tests.length, `only test files may change in this step; also changed: ${all.filter(f => !tests.includes(f))}`)
@@ -434,30 +445,15 @@ const commands = {
     need(!bad.length, `test files changed without approval: ${bad}. Restore them (see "show") and record "stuck" if a test must change.`)
     const s = gatedSuite(recs)
     need(s.green, `the gate tests are red:\n${s.tail}`)
-    const master = fetchMaster()
+    fetchBase() // so that a base that moved on origin is noticed now
     // Size of the whole branch so far; -z keeps unusual file names whole.
-    const diff = names(git('diff', '--no-renames', '--numstat', '-z', git('merge-base', 'HEAD', master), 'HEAD'))
+    const diff = names(git('diff', '--no-renames', '--numstat', '-z', forkPoint(), 'HEAD'))
       .map(line => { const [added, removed, ...file] = line.split('\t'); return { file: file.join('\t'), added: +added || 0, removed: +removed || 0 } })
-    append('done', { head: head(), master, diff, ...(changes ? { changes } : {}) })
+    append('done', { head: head(), diff, ...(changes ? { changes } : {}) })
   },
   rebase() {
-    const recs = guard('rebase')
-    const going = rebasing()
-    if (!going) requireClean()
-    // Changelog conflicts keep both sides mechanically.
-    const attrs = join(tmpdir(), `bead-${id}-${run}.attributes`)
-    writeFileSync(attrs, `${CHANGELOG} merge=union\n`)
-    const r = sh('git', ['-c', `core.attributesFile=${attrs}`, 'rebase', ...(going ? ['--continue'] : [recs.findLast(x => x.master).master])], { cwd: WT, ok: [0, 1] })
-    rmSync(attrs)
-    if (rebasing()) refuse(`conflicts in: ${git('diff', '--name-only', '--diff-filter=U') || '(none; see git status)'}\nResolve, git add, and run "rebase" again.\n${(r.stdout + r.stderr).slice(-1500)}`)
-    need(r.status === 0, `rebase failed: ${r.stderr}`)
-    const from = recordedHead(recs), oldBase = git('merge-base', from, `origin/${BASE}`)
-    // The review carries over only if the result is what git merges on its own, changelogs aside.
-    const other = names(git('diff', '--no-renames', '--name-only', '-z', movedTree(from, oldBase), 'HEAD', '--', '.', `:(exclude,glob)**/${CHANGELOG}`))
-    const s = gatedSuite(recs), bad = unapproved(recs), problems = []
-    if (!s.green) problems.push(`the gate tests are red after the rebase:\n${s.tail}`)
-    if (bad.length) problems.push(`test files differ from the approved ones after the rebase: ${bad}`)
-    append('rebase', { from, head: head(), carried: !other.length && !problems.length, problems })
+    const recs = guard('rebase'), r = rebaseOnto(recs)
+    if (r.conflicts !== undefined) refuse(`conflicts in: ${r.conflicts || '(none; see git status)'}\nResolve, git add, and run "rebase" again.\n${r.output}`)
   },
   review() {
     const recs = guard('review'), v = input()
@@ -468,47 +464,10 @@ const commands = {
     const findings = [...v.findings, ...unapproved(recs).map(file => ({ file, problem: 'test file changed without an approved plan entry' }))]
     if (!v.test_diff_ok && !findings.length) refuse('test_diff_ok is false: say why in findings')
     const pass = v.pass && v.test_diff_ok && !findings.length
+    if (pass) fetchBase()
     need(pass || findings.length, 'a failed review needs at least one finding')
     need(pass || (str(v.summary) && v.summary.length <= 600), 'a failed review needs a summary of at most 600 characters: what failed and the common cause')
-    append('review', { head: head(), pass, test_diff_ok: v.test_diff_ok, ...(!pass && { summary: v.summary }), findings, followups: v.followups ?? [], ...(pass && { master: fetchMaster() }) })
-  },
-  pr() {
-    const recs = guard('pr'), h = head(), known = last(recs, 'pr')
-    for (let i = 0; ; i++) {
-      const prs = gh('pr', 'list', '--head', BRANCH, '--state', 'open', '--json', 'number,url,headRefOid,baseRefName')
-      need(prs.length === 1, `expected one open PR for ${BRANCH}, found ${prs.length}`)
-      const [p] = prs
-      need(!known || known.number === p.number, `PR #${known?.number} was replaced by #${p.number}`)
-      need(p.baseRefName === BASE, `the PR targets ${p.baseRefName}, not ${BASE}`)
-      if (p.headRefOid === h) return append('pr', { number: p.number, url: p.url, head: h })
-      need(i < 5, `the PR head is ${p.headRefOid}, not ${h}; push first`)
-      sleep(Math.min(POLL_MS, 5000))
-    }
-  },
-  watch() {
-    const recs = guard('watch'), pr = last(recs, 'pr'), deadline = Date.now() + WATCH_MS
-    let settled, o
-    for (;;) {
-      o = observe(pr, recs)
-      if (o.view.state !== 'OPEN') return append('stop', { reason: `pr_${o.view.state.toLowerCase()}`, detail: `the PR is ${o.view.state}` })
-      if (o.view.headRefOid !== pr.head) return append('stop', { reason: 'pr_head_moved', detail: `someone pushed ${o.view.headRefOid}` })
-      const conflicting = o.view.mergeable === 'CONFLICTING'
-      if (o.ci !== 'pending') settled ??= Date.now(); else settled = undefined
-      const finished = settled !== undefined && Date.now() - settled >= SETTLE_MS
-      if (conflicting || finished || Date.now() + POLL_MS > deadline)
-        return append('watch', { head: pr.head, ci: finished && !conflicting ? o.ci : 'pending', checks: o.checks, failed: o.failed, findings: o.findings,
-          review_decision: o.view.reviewDecision, ...(conflicting && { master: fetchMaster() }) })
-      sleep(POLL_MS)
-    }
-  },
-  triage() {
-    const recs = guard('triage'), w = last(recs, 'watch'), { items } = input()
-    const keys = [...w.findings.map(f => f.key), ...w.failed.map(f => `ci:${f.name}`)]
-    need(Array.isArray(items) && items.every(i => ['fix', 'dismiss'].includes(i?.verdict) && str(i.reason)), 'items: [{key, verdict: fix|dismiss, reason}]')
-    const got = items.map(i => i.key)
-    need(keys.every(k => got.includes(k)) && got.every(k => keys.includes(k)), `items must cover exactly: ${keys.join(' ')}`)
-    need(items.every(i => !i.key.startsWith('ci:') || i.verdict === 'fix'), 'a failing check cannot be dismissed')
-    append('triage', { head: w.head, items })
+    append('review', { head: head(), pass, test_diff_ok: v.test_diff_ok, ...(!pass && { summary: v.summary }), findings, followups: v.followups ?? [] })
   },
   stop() {
     need(next(read()).next !== 'code', 'the coder cannot stop; when stuck, record "stuck" instead')
@@ -530,37 +489,51 @@ const commands = {
     process.exit(0)
   },
 
+  // Optional arguments are the parsed instructions: squash, keep.
   'merge-start'() {
-    const before = read(), pr = last(before, 'pr')
-    need(pr, 'no PR recorded for this issue; run /jodel first')
-    begin('merge')
-    if (last(before, 'merged')) return
-    const fail = (reason, detail) => append('stop', { reason, detail })
-    const o = observe(pr, before)
-    if (o.view.state === 'MERGED') return append('merged', { head: o.view.headRefOid })
-    if (o.view.state !== 'OPEN') return fail('pr_closed', 'the PR was closed without merging')
-    if (!existsSync(WT)) return fail('not_ready', 'the worktree is missing; run /jodel')
-    const n = next(read())
-    if (!['watch', 'ready'].includes(n.next)) return fail('not_ready', `/jodel has work left: ${n.next} ${n.reason ?? ''}`)
-    if (o.view.headRefOid !== reviewedHead(before)) return fail('head_not_reviewed', `PR head ${o.view.headRefOid} is not the reviewed commit`)
-    if (o.ci !== 'pass') return fail('not_green', o.checks ? `CI is ${o.ci}` : 'no checks reported')
-    if (o.findings.length) return fail('new_bot_findings', 'untriaged bot comments; run /jodel')
-    if (o.view.mergeable !== 'MERGEABLE') return fail('not_mergeable', `GitHub says ${o.view.mergeable}`)
-    if (o.view.reviewDecision === 'CHANGES_REQUESTED') return fail('changes_requested', 'a reviewer requested changes')
-    const method = gh('repo', 'view', '--json', 'viewerDefaultMergeMethod').viewerDefaultMergeMethod.toLowerCase()
-    append('merge_check', { head: pr.head, merge_command: `gh pr merge ${pr.number} --${method} --match-head-commit ${pr.head}` })
+    need(last(read(), 'done'), 'nothing to merge for this issue; run /jodel first')
+    const options = [token, ...extra].filter(Boolean)
+    need(options.every(o => ['squash', 'keep'].includes(o)), 'only squash and keep are options')
+    begin('merge', { squash: options.includes('squash'), keep: options.includes('keep') })
   },
-  merged() {
-    const pr = last(guard('merge'), 'pr'), v = gh('pr', 'view', String(pr.number), '--json', 'state,headRefOid')
-    if (v.state === 'MERGED') return append('merged', { head: v.headRefOid })
-    append('stop', { reason: 'not_merged', detail: `the PR is still ${v.state}. ${input().detail ?? ''}` })
+  // Brings the branch up to date, tests it and moves the local base branch forward. Any refusal leaves the base as it was.
+  merge() {
+    let recs = guard('merge')
+    const fail = (reason, detail) => append('stop', { reason, detail })
+    if (!existsSync(WT)) return fail('not_ready', 'the worktree is missing; run /jodel')
+    const before = next(recs).next
+    if (!['ready', 'rebase'].includes(before) || rebasing()) return fail('not_ready', `/jodel has work left: ${before}`)
+    if (git('status', '--porcelain')) return fail('not_ready', 'the worktree is not clean')
+    fetchBase()
+    if (!isAncestor(baseRef(), head())) {
+      const r = rebaseOnto(recs)
+      if (r.conflicts !== undefined) { git('rebase', '--abort'); return fail('merge_conflict', `conflicts in: ${r.conflicts}; run /jodel`) }
+      recs = read()
+      if (r.problems.length) return fail('not_green', `${r.problems.join('\n')}\nRun /jodel.`)
+    } else {
+      const s = gatedSuite(recs)
+      if (!s.green) return fail('not_green', s.tail)
+    }
+    const h = head()
+    if (reviewedHead(recs) !== h) return fail('needs_review', 'this commit has not passed review; run /jodel')
+    const onto = git('rev-parse', baseRef()), local = tip(`refs/heads/${BASE}`)
+    const task = taskOf(recs), title = task ? task.split('\n')[0].slice(0, 70) : issue().title
+    const commit = last(recs, 'run').squash ? git('commit-tree', `${h}^{tree}`, '-p', onto, '-m', `${id}: ${title}`) : h
+    // Where the base is checked out, its files must move with it; elsewhere only the ref does.
+    const checkout = sh('git', ['worktree', 'list', '--porcelain']).split('\n\n').find(w => w.split('\n').includes(`branch refs/heads/${BASE}`))
+    const r = checkout
+      ? spawnSync('git', ['merge', '-q', '--ff-only', commit], { cwd: checkout.split('\n')[0].slice('worktree '.length), encoding: 'utf8' })
+      : spawnSync('git', ['update-ref', `refs/heads/${BASE}`, commit, local], { cwd: MAIN, encoding: 'utf8' })
+    if (r.status !== 0) return fail('not_merged', `${BASE} was not updated: ${(r.stderr || r.stdout).trim().slice(-500)}`)
+    append('merged', { head: h, commit, into: BASE })
   },
   finish() {
     const recs = guard('finish'), left = []
     const attempt = (what, bin, args) => { const r = spawnSync(bin, args, { cwd: MAIN, encoding: 'utf8' }); if (r.status !== 0) left.push(`${what}: ${(r.stderr || r.stdout || '').trim().slice(-500)}`); return r }
     const task = taskOf(recs)
-    if (!task && issue().status !== 'closed') attempt('close issue', 'bd', ['close', id, `--reason=Merged in ${last(recs, 'pr').url}`])
-    if (existsSync(WT)) attempt('remove worktree', 'git', ['worktree', 'remove', WT])
+    if (!task && issue().status !== 'closed') attempt('close issue', 'bd', ['close', id, `--reason=Merged into ${BASE} at ${last(recs, 'merged').commit ?? last(recs, 'merged').head}`])
+    const { keep } = last(recs, 'run')
+    if (!keep && existsSync(WT)) attempt('remove worktree', 'git', ['worktree', 'remove', WT])
     const tip = sh('git', ['rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`], { ok: [0, 1] }).stdout.trim()
     if (tip && tip === last(recs, 'merged').head && !existsSync(WT)) attempt('delete local branch', 'git', ['branch', '-q', '-D', BRANCH])
     const filed = new Set(recs.filter(r => r.type === 'followup').map(r => r.title))
@@ -579,7 +552,7 @@ const commands = {
       console.log(JSON.stringify(SECTIONS[token](recs) ?? null, null, 1)); process.exit(0)
     }
     const step = next(recs).next, fields = fieldsOf(recs, step)
-    const out = { user_guidance: recs.filter(r => r.type === 'guidance').map(r => r.text), worktree: WT, base_branch: BASE, base: git('merge-base', 'HEAD', `origin/${BASE}`) }
+    const out = { user_guidance: recs.filter(r => r.type === 'guidance').map(r => r.text), worktree: WT, base_branch: BASE, base: forkPoint() }
     if (taskOf(recs)) out.task = taskOf(recs)
     const { test, build } = config()
     if (test || build) out.configured = { test, build } // undefined is left out of the JSON
@@ -594,10 +567,9 @@ const READS = {
   challenge: ['plan'],
   plan: ['challenge', 'earlier_findings', 'previous_plan'],
   tests: ['plan', 'requested_work', 'unapproved_test_edits'],
-  code: ['plan', 'requested_work', 'approved_test_tree', 'unapproved_test_edits', 'untrusted_bot_output', 'map'],
+  code: ['plan', 'requested_work', 'approved_test_tree', 'unapproved_test_edits', 'map'],
   decide: ['plan', 'open_stuck', 'earlier_decisions'],
-  review: ['plan', 'approved_test_tree', 'unapproved_test_edits', 'earlier_findings', 'triages', 'map', 'changes', 'gates', 'probe'],
-  triage: ['untrusted_bot_output', 'triages'],
+  review: ['plan', 'approved_test_tree', 'unapproved_test_edits', 'earlier_findings', 'map', 'changes', 'gates', 'probe'],
 }
 // The plan fields a step reads; a step not listed here reads the whole plan.
 const PLAN_FIELDS = {
@@ -612,7 +584,6 @@ const SECTIONS = {
   stuck: recs => recs.filter(r => r.type === 'stuck' || r.type === 'request'),
   decisions: recs => recs.filter(r => r.type === 'decision'),
   reviews: recs => recs.filter(r => r.type === 'review'),
-  triages: recs => recs.filter(r => r.type === 'triage'),
   challenges: recs => recs.filter(r => r.type === 'challenge'),
   map: recs => last(recs, 'plan')?.map,
   changes: recs => recs.filter(r => r.type === 'done' && r.changes).map(r => ({ head: r.head, changes: r.changes })),
@@ -639,7 +610,7 @@ function requestedWork(open) {
 const currentPlan = recs => last(recs, 'plan') && { ...without(last(recs, 'plan'), ['skip']), test_command: testCommand(recs) }
 // One thunk per field, so that git runs only for the fields a step reads.
 function fieldsOf(recs, step) {
-  const plan = currentPlan(recs), tests = last(recs, 'tests'), open = tests && todo(recs), watch = last(recs, 'watch')
+  const plan = currentPlan(recs), tests = last(recs, 'tests'), open = tests && todo(recs)
   const approving = tests && !rebasing()
   return {
     plan: () => PLAN_FIELDS[step] ? pick(plan, PLAN_FIELDS[step]) : plan,
@@ -648,7 +619,6 @@ function fieldsOf(recs, step) {
     requested_work: () => requestedWork(open),
     approved_test_tree: () => approving ? movedTree(tests.commit, tests.base) : undefined, // git diff <this> HEAD -- <test_paths> = edits since approval
     unapproved_test_edits: () => approving ? unapproved(recs) : undefined,
-    untrusted_bot_output: () => watch && (step === 'triage' || open?.type === 'triage') ? { failed: watch.failed, findings: watch.findings } : undefined,
     map: () => plan?.map,
     open_stuck: () => pendingStuck(recs),
     earlier_decisions: () => recs.filter(r => r.type === 'decision').map(d => `${d.action ?? (d.approved ? 'approved' : 'rejected')}: ${d.reason}`),
@@ -656,7 +626,6 @@ function fieldsOf(recs, step) {
       const reviews = recs.filter(r => r.type === 'review' && r.findings.length)
       return reviews.map((r, i) => (i === reviews.length - 1 ? { head: r.head, findings: r.findings } : olderReview(r)))
     },
-    triages: () => recs.filter(r => r.type === 'triage'),
     changes: () => last(recs, 'done')?.changes,
     gates: () => recs.filter(r => r.type === 'gate' && r.head === head()),
     probe: () => plan?.probe,
