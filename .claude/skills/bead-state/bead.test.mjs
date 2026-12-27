@@ -308,3 +308,97 @@ test('a recorded base branch is what the tests gate measures against', (t) => {
   toCode(b)
   assert.match(bead(repo, ['start', ID, 'base=master']).error, /already has a worktree based on release/)
 })
+
+function setConfig(repo, config) {
+  mkdirSync(join(repo, '.claude'), { recursive: true })
+  writeFileSync(join(repo, '.claude/diplom.json'), JSON.stringify(config))
+}
+
+test('the config file supplies the base only for a new issue, and refuses unknown keys', (t) => {
+  const repo = makeRepo(t)
+  git(repo, 'push', '-q', 'origin', 'HEAD:release')
+  const start = () => bead(repo, ['start', ID, 'task=1:x'])
+  for (const bad of [{ guidance: 'x' }, { ci: 'no' }, { test: '' }]) {
+    setConfig(repo, bad)
+    assert.match(start().error, /only "base"/)
+  }
+  setConfig(repo, { base: 'release' })
+  assert.equal(start().error, undefined)
+  setConfig(repo, { base: 'master' })
+  assert.equal(start().error, undefined)
+  assert.equal(bead(repo, ['show', ID]).base_branch, 'release')
+})
+
+test('configured test and build commands make up the gate', (t) => {
+  const b = startIssue(t)
+  const plan = { criteria: ['c'], approach: 'a', test_paths: ['tests'], property_tests: 'none' }
+  setConfig(b.repo, { build: 'false', test: 'true # comment' })
+  assert.match(b.call('plan', { ...plan, test_command: 'true' }).error, /leave out test_command/)
+  assert.match(b.call('plan', plan).error, /gate tests must pass/)
+  setConfig(b.repo, { build: 'true # comment', test: 'true # comment' })
+  assert.equal(step(b, 'plan', plan), 'challenge')
+  assert.deepEqual(bead(b.repo, ['show', ID]).configured, { test: 'true # comment', build: 'true # comment' })
+})
+
+const records = (repo, path = `${ID}.jsonl`) => readFileSync(join(repo, '.claude/state', path), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+const CLEAR = { recommend: 'no-challenge', reason: 'obvious', files_to_change: ['feature.txt'], edits_existing_tests: false, public_behavior: false, reproduced: true }
+// An existing test file and a changelog listed beside one production file must not count.
+function recordedSkip(t, skip, { criteria = 1, config = { risky_paths: ['core/'] } } = {}) {
+  const b = startIssue(t)
+  if (config) setConfig(b.repo, config)
+  mkdirSync(join(b.worktree, 'tests'))
+  writeFileSync(join(b.worktree, 'tests/old.sh'), 'true\n')
+  commit(b.worktree, 'an existing test')
+  assert.equal(step(b, 'plan', { ...PLAN, criteria: Array(criteria).fill('c'), skip }), 'challenge')
+  return { ...b, skip: records(b.repo).find(r => r.type === 'plan').skip }
+}
+
+test('an all-clear recommendation has no veto and the challenge still runs', t => {
+  const { skip } = recordedSkip(t, { ...CLEAR, files_to_change: ['feature.txt', 'feature.txt', 'tests/old.sh', 'docs/CHANGELOG.md'] })
+  assert.deepEqual(skip.vetoes, [])
+  assert.deepEqual(skip.counted_files, ['feature.txt'])
+})
+
+for (const [veto, change, options] of [
+  ['recommend', { recommend: 'challenge' }],
+  ['reproduced', { reproduced: false }],
+  ['files', { files_to_change: ['feature.txt', 'other.txt'] }],
+  ['criteria', {}, { criteria: 5 }],
+  ['test_edits', { edits_existing_tests: true }],
+  ['public_behavior', { public_behavior: undefined }],
+  ['risky_paths', { files_to_change: ['core/a.js'] }],
+  ['risky_paths', {}, { config: null }],
+]) test(`veto ${veto}: ${JSON.stringify({ ...change, ...options })}`, t => {
+  assert.deepEqual(recordedSkip(t, { ...CLEAR, ...change }, options).skip.vetoes, [veto])
+})
+
+test('missing or malformed skip data is vetoed, not refused', t => {
+  for (const skip of [undefined, 'no-challenge', { ...CLEAR, reason: 'x'.repeat(3000) }]) {
+    assert.ok(recordedSkip(t, skip).skip.vetoes.includes('recommend'))
+  }
+  assert.deepEqual(recordedSkip(t, { ...CLEAR, files_to_change: ['./core/a.js'] }).skip.vetoes, ['files', 'risky_paths'])
+})
+
+test('the challenger sees no recommendation, and only the first plan records one', t => {
+  const b = recordedSkip(t, CLEAR)
+  assert.equal(bead(b.repo, ['show', ID]).plan.skip, undefined)
+  assert.equal(bead(b.repo, ['show', ID, 'plan']).skip, undefined)
+  step(b, 'challenge', FAILED_CHALLENGE)
+  step(b, 'plan', { ...PLAN, skip: CLEAR })
+  assert.equal(records(b.repo).findLast(r => r.type === 'plan').skip, undefined)
+})
+
+test('runs record what is needed to judge them afterwards', t => {
+  const b = startIssue(t)
+  assert.match(b.call('done').error, /not allowed now/)
+  toCode(b)
+  codeAndDone(b)
+  const all = records(b.repo)
+  assert.match(all[0].version, /^[0-9a-f]{12}$/)
+  assert.deepEqual(all[0].config, {})
+  assert.ok(all.find(r => r.type === 'gate').ms >= 0)
+  assert.deepEqual(all.findLast(r => r.type === 'done').diff.find(d => d.file === 'feature.txt'), { file: 'feature.txt', added: 1, removed: 0 })
+  const log = records(b.repo, `log/${ID}.jsonl`)
+  assert.match(log.find(l => l.cmd === 'done' && l.error).error, /not allowed now/)
+  assert.ok(log.every(l => l.ms >= 0 && l.cmd))
+})

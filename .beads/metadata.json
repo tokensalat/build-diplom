@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "build_diplom",
+  "project_id": "e26c9736-9c01-4a4c-b829-827e986a0674"
+}

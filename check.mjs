@@ -57,7 +57,7 @@ function repo(id = 'bd-1', base = 'master') {
     start: (_, prompt) => { // the real command line from the prompt, through a real shell
       const p = spawnSync('bash', ['-c', prompt.match(/^node ~.*/m)[0]], { cwd: main, env, encoding: 'utf8' }); assert(p.stdout, p.stderr); return JSON.parse(p.stdout) },
     scout: (_, prompt) => { r.scouted = prompt; return 'src:1 holds the value' },
-    plan: run => r.tool('plan', run, { criteria: ['src says good'], approach: 'edit src', test_command: 'bash run.sh', test_paths: ['tests'], property_tests: 'none: no math or parsing' }),
+    plan: run => r.tool('plan', run, { skip: { recommend: 'no-challenge', reason: 'small', files_to_change: ['src'], edits_existing_tests: false, public_behavior: false, reproduced: true }, criteria: ['src says good'], approach: 'edit src', test_command: 'bash run.sh', test_paths: ['tests'], property_tests: 'none: no math or parsing' }),
     tests: run => {
       if (r.tool('show').requested_work?.type === 'review') return r.tool('tests', run, { none: 'no finding needs a test' })
       r.commit(`echo 'grep -q good src' > tests/new.sh`, 'tests'); return r.tool('tests', run, { evidence: 'new.sh fails: src is bad' })
@@ -306,6 +306,12 @@ const checks = {
     assert.match((await run('diplom', r)).reason, /not clean/)
     r.sh('git checkout -q src', r.wt); r.roles.review = review; r.world({ checks: [] })
     const res = await run('diplom', r); assert.equal(res.reason, 'ci_timeout'); assert.equal(times(res, 'watch'), 4); assert.match(res.report, /no checks reported/)
+  },
+  async 'with ci false, a repository without checks gets ready and merges'() {
+    const r = repo(); r.world({ checks: [] })
+    mkdirSync(join(r.main, '.claude'), { recursive: true }); writeFileSync(join(r.main, '.claude/diplom.json'), '{"ci": false}')
+    assert.equal((await run('diplom', r)).status, 'ready')
+    assert.equal((await run('diplom-merge', r)).status, 'merged')
   },
   async '/diplom-merge refuses an unreviewed head, red CI and new bot findings'() {
     const r = repo(); assert.equal((await run('diplom', r)).status, 'ready')

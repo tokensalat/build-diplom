@@ -18,7 +18,7 @@ An issue is a [beads](https://github.com/gastownhall/beads) issue, read with `bd
 
 ## Install
 
-You need `node` 18+, `git` 2.40+, `gh` 2.48+ (signed in), `bd`, and a repository with a remote `origin` and at least one CI check.
+You need `node` 18+, `git` 2.40+, `gh` 2.48+ (signed in), `bd`, and a repository with a remote `origin` and at least one CI check (or `"ci": false` in the config file).
 
     git clone https://github.com/tokensalat/build-diplom && cd build-diplom
     mkdir -p ~/.claude/workflows ~/.claude/agents ~/.claude/skills
@@ -52,6 +52,19 @@ Nothing is added to a repository's tracked files. State and worktrees go to `.cl
     /diplom --base release-2 bd-12
     /diplom -- add a --version flag to the CLI
     /diplom-merge bd-12
+
+**Config file.** Optional `.claude/diplom.json` in the repository's main checkout. All keys are optional (`risky_paths` is described under [Judging runs](#judging-runs)):
+
+    { "base": "release-2", "build": "npm run build", "test": "npm test", "ci": false }
+
+| Key | Effect |
+| :- | :- |
+| `base` | Works like `--base`, which wins over it. Fixed for an issue once its worktree exists. |
+| `test` | The gate test command, instead of the one the planner would pick. It must run new test files too. |
+| `build` | Runs before the tests at every gate. A failed build counts as red. |
+| `ci` | `false` if the repository has no CI: no checks are waited for or required, also by `/diplom-merge`. Default `true`. |
+
+`risky_paths`, `test`, `build` and `ci` are read live, so a change also reaches issues in progress. Any other key is refused.
 
 **Base branch.** The default is `origin/master` if it exists, else the default branch of `origin`. `--base <branch>` picks another branch on `origin` to start from and to open the PR against. It cannot change once the worktree exists.
 
@@ -98,7 +111,7 @@ A rebase keeps the review only if the result equals what git merges on its own, 
 
 ## Green means
 
-At least one check exists, all have finished, none failed or was cancelled; 3 minutes have then passed for bots to comment; every bot comment is fixed or dismissed with a reason; Opus passed exactly this commit. A repo without CI checks therefore stops with `ci_timeout`.
+At least one check exists, all have finished, none failed or was cancelled; 3 minutes have then passed for bots to comment; every bot comment is fixed or dismissed with a reason; Opus passed exactly this commit. A repo without CI checks therefore stops with `ci_timeout`, unless the config file says `"ci": false`; then the first two conditions do not apply.
 
 ## Limits
 
@@ -148,7 +161,7 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | `run`, `worktree` | tool | start of a run; worktree path and branch |
 | `guidance` | you | the extra text given to `/diplom` |
 | `base` | tool | the branch given with `--base` |
-| `plan` | Sonnet | criteria, test command, `test_paths`, `allowed_test_edits`, notes, optional `map` and `probe`; the last one counts |
+| `plan` | Sonnet | criteria, test command, `test_paths`, `allowed_test_edits`, notes, optional `map` and `probe`; the last one counts. The first one also has `skip` |
 | `challenge` | Opus | pass, findings on the plan |
 | `tests` | Sonnet | commit of the approved tests, its base, proof that they fail; or `none` with a reason |
 | `stuck` | Haiku | the coder's reason it cannot finish; may say a test is wrong |
@@ -161,6 +174,30 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | `stop` | any | reason and detail |
 | `reset` | you | the limit that was hit and what was used |
 | `merge_check`, `merged`, `followup`, `finished` | Haiku | `/diplom-merge` progress |
+
+## Judging runs
+
+Besides the state file:
+
+- `.claude/state/log/<issue>.jsonl`: one line per tool call with `cmd`, `run`, duration `ms` and, if refused, `error`. `show` lines have no `run`.
+- `run` records hold the Claude Code `session` id (its transcripts have the models and token counts), a `version` hash of the installed workflow and the config in effect.
+- `gate` records hold the duration of the test run; `done` records hold the lines added and removed per file.
+
+**Skipping the plan challenge** is being measured, not done: the challenge always runs. The first plan records `skip`: the planner's recommendation, the facts it gave, and `vetoes`, computed by the tool.
+
+| veto | when |
+| :- | :- |
+| `recommend` | the planner did not say `no-challenge` |
+| `reproduced` | a bug the planner did not reproduce |
+| `files` | not exactly 1 production file to change |
+| `criteria` | more than 4 acceptance criteria |
+| `test_edits` | existing tests must change |
+| `public_behavior` | visible behaviour changes |
+| `risky_paths` | a file starts with an entry of `risky_paths`, or that key is not configured |
+
+A missing or malformed value is a veto. List the paths in the config file, for example `{ "risky_paths": ["src/parser/", "src/simplify"] }`; `[]` means none.
+
+To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pass: false`; count passes that still have findings separately. Switch skipping on only after 30 such runs without a miss (that still allows a miss rate of about 10%). A plan without `skip` is no data.
 
 ## Known limits
 

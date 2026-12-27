@@ -6,7 +6,7 @@
 // `next` is derived from the JSONL plus git, so limits are per issue and a rerun resumes.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { isatty } from 'node:tty'
 import { dirname, join } from 'node:path'
@@ -19,10 +19,13 @@ const SETTLE_MS = +(process.env.BEAD_SETTLE_MS ?? 180_000) // time bots get to c
 const POLL_MS = +(process.env.BEAD_POLL_MS ?? 20_000)
 const CHANGELOG = '[Cc][Hh][Aa][Nn][Gg][Ee][Ll][Oo][Gg]*'
 // Size caps in JSON characters, so that what agents read back stays short.
-const MAX_MAP = 4000, MAX_PROBE = 1000, MAX_CHANGES = 2000
+const MAX_MAP = 4000, MAX_PROBE = 1000, MAX_CHANGES = 2000, MAX_SKIP = 2000
+// Above these, a recommended skip of the plan challenge is vetoed. Guesses; the raw values are recorded to tune them.
+const SKIP_MAX_FILES = 1, SKIP_MAX_CRITERIA = 4
 
 const [cmd, id, token, ...extra] = process.argv.slice(2)
-const refuse = msg => { console.log(JSON.stringify({ error: msg })); process.exit(1) }
+let failure
+const refuse = msg => { failure = msg; console.log(JSON.stringify({ error: msg })); process.exit(1) }
 if (!id || id.length > 64 || !/^[A-Za-z0-9]+(?:(?:[-_]+|\.)[A-Za-z0-9]+)*$/.test(id)) refuse('invalid issue id')
 
 const sh = (bin, args, { cwd = MAIN, ok = [0], input } = {}) => {
@@ -59,6 +62,18 @@ function read() {
 }
 const last = (recs, ...types) => recs.findLast(r => types.includes(r.type))
 let run = token
+// Every call with its duration and refusal, to judge runs afterwards. Kept apart from the state file, whose
+// records decide the next step. Losing a line must never fail a command.
+const STARTED = Date.now()
+process.on('exit', code => {
+  try {
+    if (!existsSync(FILE)) return
+    const log = join(MAIN, '.claude/state/log', `${id}.jsonl`)
+    mkdirSync(dirname(log), { recursive: true })
+    appendFileSync(log, JSON.stringify({ ts: new Date().toISOString(), cmd, ...(cmd === 'show' ? { section: token } : /^[0-9a-f]{8}$/.test(run) && { run }),
+      ms: Date.now() - STARTED, ...(code && { error: String(failure ?? `exit ${code}`).slice(0, 500) }) }) + '\n')
+  } catch {}
+})
 function append(type, data = {}) {
   const recs = read()
   // One writer at a time: only the newest run may write. An older run is fenced off here.
@@ -83,8 +98,11 @@ function unapproved(recs) {
   return names(git('diff', '--no-renames', '--name-only', '-z', movedTree(t.commit, t.base), 'HEAD', '--', ...p.test_paths)).filter(f => !allowed.includes(f))
 }
 // The latest tests step may name its own command, so that the new test files it adds are run too.
-const testCommand = recs => recs.findLast(r => (r.type === 'plan' || r.type === 'tests') && r.test_command)?.test_command
+// A configured "test" replaces whatever the records name.
+const testCommand = recs => config().test ?? recs.findLast(r => (r.type === 'plan' || r.type === 'tests') && r.test_command)?.test_command
 function suite(recs, command = testCommand(recs)) {
+  const { build } = config()
+  if (build) command = `(${build}\n) && (${command}\n)` // on separate lines, so a trailing comment ends there
   const r = spawnSync('bash', ['-c', command], { cwd: WT, encoding: 'utf8', maxBuffer: 1 << 28, timeout: 3_600_000 })
   return { green: r.status === 0, tail: `$ ${command}\nexit ${r.status}\n${(r.stdout + r.stderr).slice(-4000)}` }
 }
@@ -92,8 +110,8 @@ function suite(recs, command = testCommand(recs)) {
 // is repeated once; a green repeat is recorded with the failed run's tail, so the reviewer sees the flake.
 const FLAKY_TAIL = 1000
 function gatedSuite(recs) {
-  const first = suite(recs), s = first.green ? first : suite(recs)
-  if (s.green) append('gate', { head: head(), command: testCommand(recs), ...(!first.green && { flaky: first.tail.slice(-FLAKY_TAIL) }) })
+  const t0 = Date.now(), first = suite(recs), s = first.green ? first : suite(recs)
+  if (s.green) append('gate', { head: head(), command: testCommand(recs), ms: Date.now() - t0, ...(!first.green && { flaky: first.tail.slice(-FLAKY_TAIL) }) })
   return s
 }
 
@@ -217,11 +235,14 @@ function report(recs) {
 // ---- GitHub -------------------------------------------------------------------------
 function observe(pr, recs) {
   const view = gh('pr', 'view', String(pr.number), '--json', 'state,headRefOid,mergeable,reviewDecision')
-  const c = sh('gh', ['pr', 'checks', String(pr.number), '--json', 'name,bucket,link'], { ok: [0, 1, 8] })
+  const hasCi = config().ci !== false
   let checks = []
-  try { checks = JSON.parse(c.stdout) } catch { if (!/no checks/i.test(c.stderr)) refuse(`gh pr checks: ${c.stderr}`) }
+  if (hasCi) {
+    const c = sh('gh', ['pr', 'checks', String(pr.number), '--json', 'name,bucket,link'], { ok: [0, 1, 8] })
+    try { checks = JSON.parse(c.stdout) } catch { if (!/no checks/i.test(c.stderr)) refuse(`gh pr checks: ${c.stderr}`) }
+  }
   const failed = checks.filter(k => ['fail', 'cancel'].includes(k.bucket))
-  const ci = !checks.length || checks.some(k => k.bucket === 'pending') ? 'pending' : failed.length ? 'fail' : 'pass'
+  const ci = !hasCi ? 'pass' : !checks.length || checks.some(k => k.bucket === 'pending') ? 'pending' : failed.length ? 'fail' : 'pass'
   const api = path => gh('api', '--paginate', '--slurp', `repos/{owner}/{repo}/${path}`).flat()
   const handled = handledKeys(recs)
   const findings = [['inline', `pulls/${pr.number}/comments`], ['review', `pulls/${pr.number}/reviews`], ['comment', `issues/${pr.number}/comments`]]
@@ -250,11 +271,56 @@ function begin(workflow) {
   }
   run = randomBytes(4).toString('hex')
   mkdirSync(dirname(FILE), { recursive: true })
-  append('run', { workflow })
+  append('run', { workflow, session: process.env.CLAUDE_CODE_SESSION_ID, version: version(), config: config() })
+}
+// One hash over the installed workflow, so that runs before and after a change to it can be told apart.
+function version() {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../..'), hash = createHash('sha256')
+  for (const f of ['skills/bead-state/bead.mjs', 'skills/bead-state/SKILL.md', 'skills/bead-coding/SKILL.md', 'skills/bead-shipping/SKILL.md',
+    'workflows/diplom.js', 'workflows/diplom-merge.js', 'agents/bead-planner.md', 'agents/bead-coder.md', 'agents/bead-reviewer.md', 'agents/bead-pr.md', 'agents/scout.md']) {
+    if (existsSync(join(root, f))) hash.update(f).update(readFileSync(join(root, f)))
+  }
+  return hash.digest('hex').slice(0, 12)
 }
 const issue = () => { const j = JSON.parse(sh('bd', ['show', id, '--json'])); return Array.isArray(j) ? j[0] : j }
 // Set when the work is a typed instruction instead of a bead; bd is then never called.
 const taskOf = recs => last(recs, 'task')?.text
+
+// Optional standing settings of this repository, so they need not be typed on every run. Read from the
+// main checkout, so a branch under work cannot change them.
+function config() {
+  const file = join(MAIN, '.claude/diplom.json')
+  if (!existsSync(file)) return {}
+  let c
+  try { c = JSON.parse(readFileSync(file, 'utf8')) } catch (e) { refuse(`${file} is not valid JSON: ${e.message}`) }
+  need(c && typeof c === 'object' && !Array.isArray(c) && Object.entries(c).every(([k, v]) => k === 'ci' ? typeof v === 'boolean'
+    : k === 'risky_paths' ? Array.isArray(v) && v.every(repoPath) : ['base', 'test', 'build'].includes(k) && str(v)),
+    `${file}: only "base", "test", "build" (texts), "ci" (true or false) and "risky_paths" (a list of paths inside the repository) are allowed`)
+  return c
+}
+
+// A path as git prints it, relative to the repository root, so that a prefix comparison means something.
+const repoPath = p => str(p) && !p.includes('\\') && !p.replace(/\/$/, '').split('/').some(s => ['', '.', '..'].includes(s))
+// The planner's recommendation on skipping the plan challenge, with the vetoes against it. Record-only:
+// nothing reads this to decide a step. A missing or malformed value counts as a veto.
+function skipRecord(plan, raw) {
+  const fits = raw && typeof raw === 'object' && JSON.stringify(raw).length <= MAX_SKIP
+  const s = fits ? pick(raw, ['recommend', 'reason', 'files_to_change', 'edits_existing_tests', 'public_behavior', 'reproduced']) : {}
+  const listed = Array.isArray(s.files_to_change) && s.files_to_change.every(repoPath) ? [...new Set(s.files_to_change)] : []
+  const tests = new Set(names(git('ls-files', '-z', '--', ...plan.test_paths)))
+  const files = listed.filter(f => !tests.has(f) && !new RegExp(`(^|/)${CHANGELOG}[^/]*$`).test(f))
+  const risky = config().risky_paths, matches = files.filter(f => risky?.some(p => f.startsWith(p)))
+  const vetoes = Object.entries({
+    recommend: s.recommend !== 'no-challenge',
+    reproduced: s.reproduced !== true && s.reproduced !== 'not_a_bug',
+    files: !files.length || files.length > SKIP_MAX_FILES,
+    criteria: plan.criteria.length > SKIP_MAX_CRITERIA,
+    test_edits: s.edits_existing_tests !== false,
+    public_behavior: s.public_behavior !== false,
+    risky_paths: !risky || !files.length || matches.length > 0,
+  }).filter(([, hit]) => hit).map(([name]) => name)
+  return { ...s, criteria_count: plan.criteria.length, counted_files: files, risky_paths: risky ?? null, risky_matches: matches, vetoes }
+}
 
 const commands = {
   // Optional arguments: base=<branch on origin>, and guidance= or task=<length>:<percent-encoded text>.
@@ -262,7 +328,10 @@ const commands = {
   start() {
     const recs = read(), merged = last(recs, 'merged')
     let guidance, base, task = taskOf(recs)
-    for (const arg of [token, ...extra].filter(Boolean)) {
+    const args = [token, ...extra].filter(Boolean), standing = config().base
+    // The configured base counts only for a new issue; --base wins over it.
+    if (standing && !args.some(a => a.startsWith('base=')) && !recordedBase() && !recs.some(r => r.type === 'worktree')) args.unshift(`base=${standing}`)
+    for (const arg of args) {
       if (arg.startsWith('base=')) {
         base = arg.slice(5)
         need(/^[A-Za-z0-9_][A-Za-z0-9._\/-]*$/.test(base), 'invalid base branch name')
@@ -296,16 +365,20 @@ const commands = {
     }
   },
   plan() {
-    guard('plan'); const p = input()
+    const recs = guard('plan'), p = input()
     need(Array.isArray(p.criteria) && p.criteria.length && p.criteria.every(str), 'criteria: non-empty list of strings')
     need(Array.isArray(p.test_paths) && p.test_paths.length && p.test_paths.every(str), 'test_paths: non-empty list of git pathspecs')
-    need(str(p.test_command) && str(p.approach) && str(p.property_tests), 'test_command, approach and property_tests are required strings')
+    const { test } = config()
+    need(!test || p.test_command === undefined, 'leave out test_command: .claude/diplom.json sets it')
+    need((test || str(p.test_command)) && str(p.approach) && str(p.property_tests), 'test_command, approach and property_tests are required strings')
     need(p.map === undefined || (mapOk(p.map) && JSON.stringify(p.map).length <= MAX_MAP), `map: a list of {file, lines?, functions?}, at most ${MAX_MAP} characters as JSON`)
     need(p.probe === undefined || (probeOk(p.probe) && JSON.stringify(p.probe).length <= MAX_PROBE), `probe: {build_base, command, timeout_seconds: 1 to 60}, at most ${MAX_PROBE} characters as JSON`)
     requireClean()
     const s = gatedSuite([{ ...p, type: 'plan' }])
     need(s.green, `the gate tests must pass before any change, or "tests fail first" proves nothing:\n${s.tail}`)
-    append('plan', { ...p, allowed_test_edits: [], notes: [] })
+    // Only the first plan is challenged, so only that one says whether the challenge could have been skipped.
+    append('plan', { ...pick(p, ['criteria', 'approach', 'test_command', 'test_paths', 'property_tests', 'map', 'probe']),
+      ...(!last(recs, 'plan') && { skip: skipRecord(p, p.skip) }), allowed_test_edits: [], notes: [] })
   },
   challenge() {
     guard('challenge'); const c = input()
@@ -328,6 +401,7 @@ const commands = {
     need(str(t.evidence), 'evidence: which tests fail and why that is the right reason')
     need(tests.length, 'no committed test files under test_paths')
     need(t.test_command === undefined || str(t.test_command), 'test_command: a non-empty string, when given')
+    need(!config().test || t.test_command === undefined, 'leave out test_command: .claude/diplom.json sets it')
     const s = suite(recs, t.test_command ?? testCommand(recs))
     need(!s.green || (testRound && t.passes_already === true), 'the gate tests pass: the new tests do not fail yet, or test_command does not run them')
     append('tests', { commit, base, files: tests, evidence: t.evidence, output: s.tail.slice(-1500), ...(t.test_command !== undefined && { test_command: t.test_command }) })
@@ -355,7 +429,11 @@ const commands = {
     need(!bad.length, `test files changed without approval: ${bad}. Restore them (see "show") and record "stuck" if a test must change.`)
     const s = gatedSuite(recs)
     need(s.green, `the gate tests are red:\n${s.tail}`)
-    append('done', { head: head(), master: fetchMaster(), ...(changes ? { changes } : {}) })
+    const master = fetchMaster()
+    // Size of the whole branch so far; -z keeps unusual file names whole.
+    const diff = names(git('diff', '--no-renames', '--numstat', '-z', git('merge-base', 'HEAD', master), 'HEAD'))
+      .map(line => { const [added, removed, ...file] = line.split('\t'); return { file: file.join('\t'), added: +added || 0, removed: +removed || 0 } })
+    append('done', { head: head(), master, diff, ...(changes ? { changes } : {}) })
   },
   rebase() {
     const recs = guard('rebase')
@@ -498,6 +576,8 @@ const commands = {
     const step = next(recs).next, fields = fieldsOf(recs, step)
     const out = { user_guidance: recs.filter(r => r.type === 'guidance').map(r => r.text), worktree: WT, base_branch: BASE, base: git('merge-base', 'HEAD', `origin/${BASE}`) }
     if (taskOf(recs)) out.task = taskOf(recs)
+    const { test, build } = config()
+    if (test || build) out.configured = { test, build } // undefined is left out of the JSON
     for (const name of READS[step] ?? []) { const value = fields[name](); if (!empty(value)) out[name] = value }
     if (step === 'review') out.last_reviewed = lastReviewed(recs) // undefined is left out of the JSON
     console.log(JSON.stringify(out, null, 1)); process.exit(0)
@@ -551,7 +631,7 @@ function requestedWork(open) {
   return without(open, ['ts', 'run', 'seq'])
 }
 // The plan as it stands: its test_command is the latest one the gates run.
-const currentPlan = recs => last(recs, 'plan') && { ...last(recs, 'plan'), test_command: testCommand(recs) }
+const currentPlan = recs => last(recs, 'plan') && { ...without(last(recs, 'plan'), ['skip']), test_command: testCommand(recs) }
 // One thunk per field, so that git runs only for the fields a step reads.
 function fieldsOf(recs, step) {
   const plan = currentPlan(recs), tests = last(recs, 'tests'), open = tests && todo(recs), watch = last(recs, 'watch')
