@@ -263,6 +263,7 @@ const checks = {
     const r = repo(); r.roles.tests = t => { r.commit('echo true > tests/new.sh'); return r.tool('tests', t, { evidence: 'x' }) }
     assert.match((await run('diplom', r)).reason, /do not fail yet/)
     const old = r.state().at(-1).run
+    assert.match(r.tool('stop', '', { reason: 'x' }).error, /run id missing.*stop bd-1 <run>/)
     assert.match(r.tool('review', old, { pass: true, test_diff_ok: true, findings: [] }).error, /not allowed now; next is tests/)
     r.tool('start'); assert.match(r.tool('stop', old, { reason: 'x' }).error, /superseded/)
   },

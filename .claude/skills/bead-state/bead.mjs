@@ -74,10 +74,15 @@ process.on('exit', code => {
       ms: Date.now() - STARTED, ...(code && { error: String(failure ?? `exit ${code}`).slice(0, 500) }) }) + '\n')
   } catch {}
 })
+// A forgotten run id is the caller's mistake, not a newer run: it must not read as "stop".
+function fence(recs) {
+  if (!run) refuse(`run id missing; run it again as: ${cmd} ${id} <run>`)
+  if (last(recs, 'run')?.run !== run) refuse('this run was superseded by a newer one; stop')
+}
 function append(type, data = {}) {
   const recs = read()
   // One writer at a time: only the newest run may write. An older run is fenced off here.
-  if (type !== 'run' && last(recs, 'run')?.run !== run) refuse('this run was superseded by a newer one; stop')
+  if (type !== 'run') fence(recs)
   appendFileSync(FILE, JSON.stringify({ ...data, seq: recs.length + 1, ts: new Date().toISOString(), run, type }) + '\n')
 }
 
@@ -255,7 +260,7 @@ function observe(pr, recs) {
 // ---- commands -----------------------------------------------------------------------
 const guard = want => {
   const recs = read()
-  if (last(recs, 'run')?.run !== run) refuse('this run was superseded by a newer one; stop')
+  fence(recs)
   const n = (last(recs, 'run').workflow === 'merge' ? mergeNext : next)(recs)
   if (n.next !== want) refuse(`"${cmd}" is not allowed now; next is ${n.next} ${n.reason ?? ''}`)
   return recs
