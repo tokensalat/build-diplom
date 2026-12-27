@@ -1,6 +1,6 @@
 ---
 name: bead-coding
-description: Coding rules for the bead-coder agent of the /diplom workflow. Not for use outside that workflow.
+description: Coding rules for the bead-coder agent of the /jodel workflow. Not for use outside that workflow.
 user-invocable: false
 ---
 

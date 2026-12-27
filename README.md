@@ -10,9 +10,9 @@ A workflow for [Claude Code](https://claude.com/claude-code) that takes one issu
 
 | Command | What it does |
 | :- | :- |
-| `/diplom <issue>` | Works on the issue until its PR is green. Never merges. |
-| `/diplom -- <instruction>` | The same without an issue, so `bd` is not needed. |
-| `/diplom-merge <issue>` | Checks the PR again, merges it and cleans up. |
+| `/jodel <issue>` | Works on the issue until its PR is green. Never merges. |
+| `/jodel -- <instruction>` | The same without an issue, so `bd` is not needed. |
+| `/jodel-merge <issue>` | Checks the PR again, merges it and cleans up. |
 
 An issue is a [beads](https://github.com/gastownhall/beads) issue, read with `bd`.
 
@@ -26,9 +26,9 @@ You need `node` 18+, `git` 2.40+, `gh` 2.48+ (signed in), `bd`, and a repository
 
 Then start a new session, or run `/reload-skills`.
 
-- **On the Pro plan, turn on "Dynamic workflows" in `/config`**, or `/diplom` does not exist.
-- To upgrade, first delete the old `bead*` and `diplom*` files in the three folders, because `-n` skips existing files. This also removes the former `/bead` commands.
-- If you already have a `scout.md`, keep it; `/diplom` uses yours.
+- **On the Pro plan, turn on "Dynamic workflows" in `/config`**, or `/jodel` does not exist.
+- To upgrade, first delete the old `bead*`, `diplom*` and `jodel*` files in the three folders, because `-n` skips existing files. This also removes the former `/bead` commands.
+- If you already have a `scout.md`, keep it; `/jodel` uses yours.
 - With `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude` everywhere here.
 - Do not also keep copies in a repository's own `.claude/`, or you run a mix of both.
 
@@ -47,11 +47,11 @@ Nothing is added to a repository's tracked files. State and worktrees go to `.cl
 
 ## Use
 
-    /diplom bd-12
-    /diplom bd-12 keep the public API as it is, and look at the parser first
-    /diplom --base release-2 bd-12
-    /diplom -- add a --version flag to the CLI
-    /diplom-merge bd-12
+    /jodel bd-12
+    /jodel bd-12 keep the public API as it is, and look at the parser first
+    /jodel --base release-2 bd-12
+    /jodel -- add a --version flag to the CLI
+    /jodel-merge bd-12
 
 **Config file.** Optional `.claude/diplom.json` in the repository's main checkout. All keys are optional (`risky_paths` is described under [Judging runs](#judging-runs)):
 
@@ -62,17 +62,17 @@ Nothing is added to a repository's tracked files. State and worktrees go to `.cl
 | `base` | Works like `--base`, which wins over it. Fixed for an issue once its worktree exists. |
 | `test` | The gate test command, instead of the one the planner would pick. It must run new test files too. |
 | `build` | Runs before the tests at every gate. A failed build counts as red. |
-| `ci` | `false` if the repository has no CI: no checks are waited for or required, also by `/diplom-merge`. Default `true`. |
+| `ci` | `false` if the repository has no CI: no checks are waited for or required, also by `/jodel-merge`. Default `true`. |
 
 `risky_paths`, `test`, `build` and `ci` are read live, so a change also reaches issues in progress. Any other key is refused.
 
 **Base branch.** The default is `origin/master` if it exists, else the default branch of `origin`. `--base <branch>` picks another branch on `origin` to start from and to open the PR against. It cannot change once the worktree exists.
 
-**Extra guidance.** The first word is the issue; the rest, up to 4000 characters, is guidance for every role in `/diplom`. It is saved in the state file, so later runs still follow it. New text on a later run is added, and where entries disagree the last one counts; to drop earlier guidance, say so. It reaches steps that have not run yet: it does not reopen a recorded plan or tests, and does nothing by itself on an issue that is ready or stopped at a limit. It cannot change roles, limits, gates or the test-change protocol. `/diplom-merge` takes only an issue id.
+**Extra guidance.** The first word is the issue; the rest, up to 4000 characters, is guidance for every role in `/jodel`. It is saved in the state file, so later runs still follow it. New text on a later run is added, and where entries disagree the last one counts; to drop earlier guidance, say so. It reaches steps that have not run yet: it does not reopen a recorded plan or tests, and does nothing by itself on an issue that is ready or stopped at a limit. It cannot change roles, limits, gates or the test-change protocol. `/jodel-merge` takes only an issue id.
 
-**Without an issue.** The instruction can have at most 4000 characters. The run is named `task-<words>-<hash>`; resume it with that id or the same text, and merge it with `/diplom-merge <that id>`. Follow-ups are listed in the report, not filed, and no next issue is recommended.
+**Without an issue.** The instruction can have at most 4000 characters. The run is named `task-<words>-<hash>`; resume it with that id or the same text, and merge it with `/jodel-merge <that id>`. Follow-ups are listed in the report, not filed, and no next issue is recommended.
 
-**Merging.** `/diplom-merge` also closes the issue, removes the worktree, files follow-ups and recommends the next issue.
+**Merging.** `/jodel-merge` also closes the issue, removes the worktree, files follow-ups and recommends the next issue.
 
 ## How it works
 
@@ -130,7 +130,7 @@ Only you do this, in your own terminal, outside Claude Code (the `!` prefix insi
 
     node ~/.claude/skills/bead-state/bead.mjs human-reset <issue>
 
-It works only when the issue is stopped at a limit, shows what was used, and asks you to type the issue id. It then appends a `reset` record. All limits count from that record on; the history stays. `/diplom <issue>` continues where it stopped. Every later report lists the resets with their time, so you would notice one that is not yours.
+It works only when the issue is stopped at a limit, shows what was used, and asks you to type the issue id. It then appends a `reset` record. All limits count from that record on; the history stays. `/jodel <issue>` continues where it stopped. Every later report lists the resets with their time, so you would notice one that is not yours.
 
 The deny rule `Bash(*human-reset*)` from the install section goes with this. Deny rules in settings also apply to subagents, workflow agents included.
 
@@ -142,12 +142,12 @@ Running the same command again always resumes; finished steps are not redone.
 
 | reason | what to do |
 | :- | :- |
-| `review_limit`, `pr_review_limit`, `bot_fix_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/diplom` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch, its PR and the state file. |
-| `ci_timeout` | Look at CI, run `/diplom` again. |
-| `pr_closed`, `pr_merged`, `pr_head_moved` | Someone changed the PR. Merged: run `/diplom-merge`. Otherwise reopen it or restore its head, then run `/diplom`. |
-| `not_ready`, `head_not_reviewed`, `new_bot_findings`, `not_green`, `not_mergeable`, `changes_requested` | `/diplom-merge` did nothing. Fix the cause or run `/diplom` (it handles new findings, red CI and conflicts). |
-| `not_merged` | The merge was blocked or is queued. Run the printed command yourself, then `/diplom-merge` again for the clean-up. |
-| `cleanup_incomplete` | Merged, but something is left, such as a dirty worktree. Fix it, run `/diplom-merge` again. |
+| `review_limit`, `pr_review_limit`, `bot_fix_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/jodel` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch, its PR and the state file. |
+| `ci_timeout` | Look at CI, run `/jodel` again. |
+| `pr_closed`, `pr_merged`, `pr_head_moved` | Someone changed the PR. Merged: run `/jodel-merge`. Otherwise reopen it or restore its head, then run `/jodel`. |
+| `not_ready`, `head_not_reviewed`, `new_bot_findings`, `not_green`, `not_mergeable`, `changes_requested` | `/jodel-merge` did nothing. Fix the cause or run `/jodel` (it handles new findings, red CI and conflicts). |
+| `not_merged` | The merge was blocked or is queued. Run the printed command yourself, then `/jodel-merge` again for the clean-up. |
+| `cleanup_incomplete` | Merged, but something is left, such as a dirty worktree. Fix it, run `/jodel-merge` again. |
 | anything else | A role gave up or a gate refused; the text says why. Fix it, run again. |
 
 Do not run two workflows on one issue at once: the state file is protected, the shared worktree is not.
@@ -159,7 +159,7 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | type | written by | content |
 | :- | :- | :- |
 | `run`, `worktree` | tool | start of a run; worktree path and branch |
-| `guidance` | you | the extra text given to `/diplom` |
+| `guidance` | you | the extra text given to `/jodel` |
 | `base` | tool | the branch given with `--base` |
 | `plan` | Sonnet | criteria, test command, `test_paths`, `allowed_test_edits`, notes, optional `map` and `probe`; the last one counts. The first one also has `skip` |
 | `challenge` | Opus | pass, findings on the plan |
@@ -173,7 +173,7 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | `pr`, `watch`, `triage` | Haiku | PR number and head; CI and bot findings; verdict per finding |
 | `stop` | any | reason and detail |
 | `reset` | you | the limit that was hit and what was used |
-| `merge_check`, `merged`, `followup`, `finished` | Haiku | `/diplom-merge` progress |
+| `merge_check`, `merged`, `followup`, `finished` | Haiku | `/jodel-merge` progress |
 
 ## Judging runs
 
@@ -203,7 +203,7 @@ To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pa
 
 - Test protection is per file. Tests inside source files are only checked by Opus. Approving an edit opens that file; Opus checks the content.
 - An agent with a shell could forge the state file. The gates stop mistakes, not sabotage.
-- Bot comments that arrive after the 3 minutes are caught by `/diplom-merge`, not `/diplom`.
+- Bot comments that arrive after the 3 minutes are caught by `/jodel-merge`, not `/jodel`.
 
 ## Development
 

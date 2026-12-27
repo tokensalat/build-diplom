@@ -1,6 +1,6 @@
 ---
 name: bead-pr
-description: Runs the mechanical git, PR, CI and merge steps for one bead. Started by the /diplom and /diplom-merge workflows only.
+description: Runs the mechanical git, PR, CI and merge steps for one bead. Started by the /jodel and /jodel-merge workflows only.
 model: haiku
 tools: Read, Grep, Glob, Bash, Edit
 skills:

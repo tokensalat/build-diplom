@@ -77,7 +77,7 @@ function repo(id = 'bd-1', base = 'master') {
   }
   return r
 }
-const scripts = Object.fromEntries(['diplom', 'diplom-merge'].map(n => [n, readFileSync(join(ROOT, '.claude/workflows', `${n}.js`), 'utf8').replace('export const meta', 'const meta')]))
+const scripts = Object.fromEntries(['jodel', 'jodel-merge'].map(n => [n, readFileSync(join(ROOT, '.claude/workflows', `${n}.js`), 'utf8').replace('export const meta', 'const meta')]))
 const AsyncFunction = (async () => {}).constructor
 const MODEL = { start: 'haiku', scout: 'haiku', plan: 'sonnet', tests: 'sonnet', challenge: 'opus', decide: 'sonnet', code: 'haiku', review: 'opus', rebase: 'haiku', pr: 'haiku', watch: 'haiku', triage: 'haiku', 'merge-start': 'haiku', merge: 'haiku', finish: 'haiku', recommend: 'sonnet' }
 async function run(name, r, args = r?.id) {
@@ -101,56 +101,56 @@ const ALWAYS = ['base', 'base_branch', 'user_guidance', 'worktree'] // what show
 
 const checks = {
   async 'invalid issue ids never reach an agent'() {
-    for (const bad of ['', '-x', 'a;rm -rf b', 'a..b', '$(id)', 'a b', 'a/b', 'a\nb', 'x'.repeat(65)]) for (const w of ['diplom', 'diplom-merge']) {
-      if (w === 'diplom' && /^a\sb$/.test(bad)) continue // an id with guidance
+    for (const bad of ['', '-x', 'a;rm -rf b', 'a..b', '$(id)', 'a b', 'a/b', 'a\nb', 'x'.repeat(65)]) for (const w of ['jodel', 'jodel-merge']) {
+      if (w === 'jodel' && /^a\sb$/.test(bad)) continue // an id with guidance
       const res = await run(w, null, bad); assert.equal(res.reason, 'invalid_issue_id'); assert.equal(res.calls.length, 0)
     }
   },
   async 'issue to green PR, then merge: blocked, resumed, cleaned up once'() {
     const r = repo('proj-a1.2'); const { review } = r.roles
     r.roles.review = t => { if (!r.count('review')) r.peer(`sed -i '3i - theirs' CHANGELOG.md`); return review(t) } // master moves during the review
-    let res = await run('diplom', r)
+    let res = await run('jodel', r)
     assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code', 'review', 'rebase', 'pr', 'watch'])
     assert.match(readFileSync(join(r.wt, 'CHANGELOG.md'), 'utf8'), /- ours 1[\s\S]*- theirs|- theirs[\s\S]*- ours 1/)
-    res = await run('diplom', r); assert.deepEqual(res.calls, ['start', 'watch']); assert.equal(res.status, 'ready')
-    r.world({ blocked: true }); res = await run('diplom-merge', r)
+    res = await run('jodel', r); assert.deepEqual(res.calls, ['start', 'watch']); assert.equal(res.status, 'ready')
+    r.world({ blocked: true }); res = await run('jodel-merge', r)
     assert.equal(res.reason, 'not_merged'); assert.equal(times(res, 'merge'), 1); assert.match(res.what_next, /gh pr merge 7 --squash --match-head-commit/)
     assert.equal(r.world().status, 'open'); assert(existsSync(r.wt))
-    r.world({ blocked: false }); res = await run('diplom-merge', r)
+    r.world({ blocked: false }); res = await run('jodel-merge', r)
     assert.equal(res.status, 'merged', JSON.stringify(res)); assert.equal(res.next_issue.issue, 'bd-2')
     assert.equal(r.world().status, 'closed'); assert(!existsSync(r.wt)); assert.deepEqual(r.world().filed, ['--title=later'])
-    res = await run('diplom-merge', r); assert.deepEqual(res.calls, ['merge-start', 'recommend']); assert.equal(r.world().filed.length, 1)
-    res = await run('diplom', r); assert.equal(res.status, 'already_merged')
+    res = await run('jodel-merge', r); assert.deepEqual(res.calls, ['merge-start', 'recommend']); assert.equal(r.world().filed.length, 1)
+    res = await run('jodel', r); assert.equal(res.status, 'already_merged')
   },
   async 'max 3 review rounds per issue, also across runs'() {
     const r = repo(); r.roles.review = t => r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'broken', findings: [{ problem: 'broken' }] })
     const { code } = r.roles; r.roles.code = t => { if (r.count('review') === 1 && !r.died) { r.died = true; throw new Error('API error') } return code(t) }
-    let res = await run('diplom', r); assert.equal(res.status, 'stopped'); assert.equal(times(res, 'review'), 1)
-    res = await run('diplom', r); assert.equal(res.reason, 'review_limit'); assert.equal(times(res, 'review'), 2); assert.equal(times(res, 'plan'), 1)
-    res = await run('diplom', r); assert.equal(res.reason, 'review_limit'); assert.deepEqual(res.calls, ['start']); assert.equal(r.count('review'), 3)
+    let res = await run('jodel', r); assert.equal(res.status, 'stopped'); assert.equal(times(res, 'review'), 1)
+    res = await run('jodel', r); assert.equal(res.reason, 'review_limit'); assert.equal(times(res, 'review'), 2); assert.equal(times(res, 'plan'), 1)
+    res = await run('jodel', r); assert.equal(res.reason, 'review_limit'); assert.deepEqual(res.calls, ['start']); assert.equal(r.count('review'), 3)
   },
   async 'max 2 bot-fix rounds per issue; every bot fix is reviewed'() {
     const r = repo(); let n = 0
     const { watch } = r.roles; r.roles.watch = t => { r.world({ comments: [{ id: ++n, updated_at: 'x', user: { type: 'Bot', login: 'b' }, body: 'bug' }] }); return watch(t) }
-    let res = await run('diplom', r)
+    let res = await run('jodel', r)
     assert.equal(res.reason, 'bot_fix_limit'); assert.equal(times(res, 'code'), 3); assert.equal(times(res, 'review'), 3); assert.equal(r.world().created, 1)
-    res = await run('diplom', r); assert.equal(res.reason, 'bot_fix_limit'); assert.deepEqual(res.calls, ['start'])
+    res = await run('jodel', r); assert.equal(res.reason, 'bot_fix_limit'); assert.deepEqual(res.calls, ['start'])
   },
   async 'reviews after the PR have their own budget of 2'() {
     const r = repo(); const bot = id => r.world({ comments: [{ id, updated_at: 'x', user: { type: 'Bot', login: 'b' }, body: 'bug' }] }); bot(1)
     const verdicts = [false, false, true, true] // passes on the last review before the PR, then fixes the bot finding
     const { review } = r.roles; r.roles.review = t => verdicts[r.count('review')] ? review(t) : r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'broken', findings: [{ problem: 'broken' }] })
-    let res = await run('diplom', r)
+    let res = await run('jodel', r)
     assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(res.reviews, 3); assert.equal(res.pr_reviews, 1)
-    bot(2); res = await run('diplom', r) // the next bot fix fails its review: the PR budget is spent
+    bot(2); res = await run('jodel', r) // the next bot fix fails its review: the PR budget is spent
     assert.equal(res.reason, 'pr_review_limit'); assert.equal(res.pr_reviews, 2)
   },
   async 'a human reset lifts a hit limit, is logged, and the run resumes; agents cannot do it'() {
     const r = repo(); const { review } = r.roles
     assert.equal(r.reset().includes('not stopped at a limit'), true)
     r.roles.review = t => r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'broken', findings: [{ problem: 'broken' }] })
-    let res = await run('diplom', r); assert.equal(res.reason, 'review_limit'); assert.match(res.what_next, /human-reset bd-1/)
+    let res = await run('jodel', r); assert.equal(res.reason, 'review_limit'); assert.match(res.what_next, /human-reset bd-1/)
     const before = r.state()
     assert.match(r.tool('human-reset').error, /only a person/) // no terminal, as in an agent's shell
     assert.match(r.reset('bd-1', { CLAUDE_CODE_CHILD_SESSION: '1' }), /only a person/)
@@ -158,66 +158,66 @@ const checks = {
     assert.match(r.reset(), /Reset recorded/)
     assert.deepEqual(r.state().slice(0, -1), before); assert.equal(r.state().at(-1).type, 'reset'); assert.equal(r.state().at(-1).limit, 'review_limit')
     assert.match(r.reset(), /not stopped at a limit/)
-    res = await run('diplom', r); assert.equal(res.reason, 'review_limit'); assert.equal(times(res, 'review'), 3); assert.equal(times(res, 'plan'), 1) // a full new set, then it stops again
-    r.reset(); r.roles.review = review; res = await run('diplom', r)
+    res = await run('jodel', r); assert.equal(res.reason, 'review_limit'); assert.equal(times(res, 'review'), 3); assert.equal(times(res, 'plan'), 1) // a full new set, then it stops again
+    r.reset(); r.roles.review = review; res = await run('jodel', r)
     assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(res.report.match(/limits reset by hand/g).length, 2)
     // The other two limits resume as well.
     const q = repo(); let n = 0; const { watch } = q.roles
     q.roles.watch = t => { if (n < 3) q.world({ comments: [{ id: ++n, updated_at: 'x', user: { type: 'Bot', login: 'b' }, body: 'bug' }] }); return watch(t) }
-    assert.equal((await run('diplom', q)).reason, 'bot_fix_limit'); q.reset(); assert.equal((await run('diplom', q)).status, 'ready')
+    assert.equal((await run('jodel', q)).reason, 'bot_fix_limit'); q.reset(); assert.equal((await run('jodel', q)).status, 'ready')
     const p = repo(); const { code } = p.roles; p.roles.code = t => p.tool('stuck', t, { reason: 'r' })
-    assert.equal((await run('diplom', p)).reason, 'test_change_limit'); p.reset(); p.roles.code = code
-    res = await run('diplom', p); assert.equal(res.status, 'ready'); assert.deepEqual(res.calls.slice(0, 3), ['start', 'decide', 'code'])
+    assert.equal((await run('jodel', p)).reason, 'test_change_limit'); p.reset(); p.roles.code = code
+    res = await run('jodel', p); assert.equal(res.status, 'ready'); assert.deepEqual(res.calls.slice(0, 3), ['start', 'decide', 'code'])
   },
   async 'global install: the repository stays clean, any default branch works, the printed reset works from anywhere'() {
     const r = repo('bd-1', 'main'); r.roles.review = t => r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'broken', findings: [{ problem: 'broken' }] })
-    let res = await run('diplom', r); assert.equal(res.reason, 'review_limit')
+    let res = await run('jodel', r); assert.equal(res.reason, 'review_limit')
     assert.equal(r.sh('git status --porcelain'), ''); assert(!existsSync(join(r.main, '.gitignore'))); assert(!existsSync(join(r.home, '.claude/state')))
     assert.equal(r.sh('grep -c claude .git/info/exclude'), '2') // not repeated on every run
     const command = res.what_next.match(/^cd .*/m)[0]
     const out = spawnSync('script', ['-qec', command, '/dev/null'], { cwd: '/', env: { ...process.env, CLAUDE_CODE_CHILD_SESSION: '' }, encoding: 'utf8', input: 'bd-1\n' }).stdout
     assert.match(out, /Reset recorded/)
-    const q = repo('bd-1', 'main'); res = await run('diplom', q); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal((await run('diplom-merge', q)).status, 'merged')
+    const q = repo('bd-1', 'main'); res = await run('jodel', q); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal((await run('jodel-merge', q)).status, 'merged')
   },
   async 'guidance: parsed, stored unchanged, kept across runs, harmless to the shell'() {
     const r = repo(), nasty = `it's "x" $(touch pwned) \`touch pwned\`; touch pwned & | > pwned * ~ ! \\ %41 #é😀\nBEAD_JSON\nline 3`
     r.roles.plan = () => { throw new Error('API error') }
-    await run('diplom', r, `  bd-1   ${nasty} `)
+    await run('jodel', r, `  bd-1   ${nasty} `)
     const texts = () => r.tool('show').user_guidance
     assert.deepEqual(texts(), [nasty]); assert(r.scouted.includes(nasty))
     assert(!existsSync(join(r.main, 'pwned')) && !existsSync(join(r.wt, 'pwned')))
-    await run('diplom', r); assert.deepEqual(texts(), [nasty]) // a plain rerun keeps it
-    await run('diplom', r, `bd-1 ${nasty}`); assert.deepEqual(texts(), [nasty]) // the same text is not added twice
-    await run('diplom', r, 'bd-1 second'); assert.deepEqual(texts(), [nasty, 'second'])
+    await run('jodel', r); assert.deepEqual(texts(), [nasty]) // a plain rerun keeps it
+    await run('jodel', r, `bd-1 ${nasty}`); assert.deepEqual(texts(), [nasty]) // the same text is not added twice
+    await run('jodel', r, 'bd-1 second'); assert.deepEqual(texts(), [nasty, 'second'])
     for (const args of [['bd-1', 'a', 'b'], '["bd-1", "a b"]', { id: 'bd-1', guidance: 'a b' }, { issue: 'bd-1', prompt: 'a b' }, '"bd-1 a b"']) {
-      const q = repo(); q.roles.plan = r.roles.plan; await run('diplom', q, args); assert.deepEqual(q.tool('show').user_guidance, ['a b'], JSON.stringify(args))
+      const q = repo(); q.roles.plan = r.roles.plan; await run('jodel', q, args); assert.deepEqual(q.tool('show').user_guidance, ['a b'], JSON.stringify(args))
     }
     assert.match(r.tool('start', 'guidance=9:secon').error, /not copied exactly/)
-    const before = r.state().length, none = await run('diplom', r, { guidance: 'bd-1 x' }); assert.equal(none.reason, 'invalid_issue_id')
-    assert.equal((await run('diplom', r, `bd-1 ${'x'.repeat(4001)}`)).reason, 'guidance_too_long'); assert.equal(r.state().length, before)
+    const before = r.state().length, none = await run('jodel', r, { guidance: 'bd-1 x' }); assert.equal(none.reason, 'invalid_issue_id')
+    assert.equal((await run('jodel', r, `bd-1 ${'x'.repeat(4001)}`)).reason, 'guidance_too_long'); assert.equal(r.state().length, before)
   },
   async 'instruction instead of a bead: no bd, resumes, merges, files nothing'() {
     const text = `Make src say "good"; don't touch $(other)`
     let id // made by the workflow, so learn it from the command before building the repository around it
-    await run('diplom', { roles: { start: (_, p) => { id = p.match(/bead\.mjs start (\S+)/)[1]; return { next: 'stop' } } } }, `-- ${text}`)
+    await run('jodel', { roles: { start: (_, p) => { id = p.match(/bead\.mjs start (\S+)/)[1]; return { next: 'stop' } } } }, `-- ${text}`)
     assert.match(id, /^task-make-src-say-good-[0-9a-f]{8}$/)
     const r = repo(id)
     writeFileSync(join(r.main, '../bin/bd'), '#!/bin/sh\necho bd must not run >&2; exit 1\n')
-    let res = await run('diplom', r, `-- ${text}`)
+    let res = await run('jodel', r, `-- ${text}`)
     assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.equal(r.tool('show').task, text); assert.equal(r.count('task'), 1)
-    res = await run('diplom', r, `-- ${text}`); assert.deepEqual(res.calls, ['start', 'watch']); assert.equal(r.count('task'), 1)
-    res = await run('diplom', r, r.id); assert.equal(res.status, 'ready')
-    res = await run('diplom-merge', r, r.id); assert.equal(res.status, 'merged', JSON.stringify(res))
+    res = await run('jodel', r, `-- ${text}`); assert.deepEqual(res.calls, ['start', 'watch']); assert.equal(r.count('task'), 1)
+    res = await run('jodel', r, r.id); assert.equal(res.status, 'ready')
+    res = await run('jodel-merge', r, r.id); assert.equal(res.status, 'merged', JSON.stringify(res))
     assert(!res.calls.includes('recommend')); assert.equal(res.next_issue, undefined); assert.match(res.report, /follow-up, not filed: later: d/)
   },
   async 'dismissed bot findings reach ready and are reported; red CI cannot be dismissed'() {
     const r = repo(); r.world({ comments: [{ id: 1, updated_at: 'x', user: { type: 'Bot', login: 'b' }, body: 'nit' }, { id: 2, updated_at: 'x', user: { type: 'User', login: 'h' }, body: 'hi' }] })
     r.roles.triage = t => r.tool('triage', t, { items: [{ key: 'inline:1:x', verdict: 'dismiss', reason: 'summary only' }] })
-    const res = await run('diplom', r); assert.equal(res.status, 'ready'); assert.match(res.report, /dismissed: inline:1:x/); assert.equal(res.bot_fix_rounds, 0)
+    const res = await run('jodel', r); assert.equal(res.status, 'ready'); assert.match(res.report, /dismissed: inline:1:x/); assert.equal(res.bot_fix_rounds, 0)
     const q = repo(); q.world({ checks: [{ name: 'ci', bucket: 'fail' }] })
     q.roles.triage = t => q.tool('triage', t, { items: [{ key: 'ci:ci', verdict: 'dismiss', reason: 'flaky' }] })
-    assert.match((await run('diplom', q)).reason, /cannot be dismissed/)
+    assert.match((await run('jodel', q)).reason, /cannot be dismissed/)
   },
   async 'test change: refused when unapproved, allowed after approval, max 2 requests'() {
     const r = repo(); const seen = []; const { code } = r.roles
@@ -234,7 +234,7 @@ const checks = {
       r.commit(`echo 'grep -q good src' > tests/new.sh`, 'tests')
       return r.tool('tests', t, { evidence: 'the corrected test pins src as good', passes_already: true })
     }
-    const res = await run('diplom', r)
+    const res = await run('jodel', r)
     assert.match(seen[0], /without approval: tests\/new\.sh/); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(times(res, 'decide'), 1)
     assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code', 'decide', 'tests', 'code', 'review', 'pr', 'watch'])
   },
@@ -242,26 +242,26 @@ const checks = {
     const r = repo(); let coderStop
     r.roles.code = t => { coderStop = r.tool('stop', t, { reason: 'x' }).error; return r.tool('stuck', t, { reason: 'the test is wrong' }) }
     r.roles.decide = t => r.tool('decision', t, { action: 'instruct', reason: 'try again', change: 'as before' })
-    let end = await run('diplom', r); assert.equal(end.reason, 'test_change_limit'); assert.equal(times(end, 'decide'), 2); assert.equal(times(end, 'code'), 3)
+    let end = await run('jodel', r); assert.equal(end.reason, 'test_change_limit'); assert.equal(times(end, 'decide'), 2); assert.equal(times(end, 'code'), 3)
     assert.match(coderStop, /the coder cannot stop/)
-    end = await run('diplom', r); assert.deepEqual(end.calls, ['start'])
+    end = await run('jodel', r); assert.deepEqual(end.calls, ['start'])
     const q = repo(); q.roles.code = t => q.tool('stuck', t, { reason: 'x' }); q.roles.decide = t => q.tool('decision', t, { action: 'stop', reason: 'the issue is wrong' })
-    const out = await run('diplom', q); assert.equal(out.status, 'stopped'); assert.equal(out.reason, 'the issue is wrong'); assert.equal(times(out, 'code'), 1)
+    const out = await run('jodel', q); assert.equal(out.status, 'stopped'); assert.equal(out.reason, 'the issue is wrong'); assert.equal(times(out, 'code'), 1)
   },
   async 'a state file from before stuck records still loads: an open request is decided, old decisions are read'() {
     const r = repo(); const { code } = r.roles; r.roles.code = () => { throw new Error('API error') }
-    assert.equal((await run('diplom', r)).status, 'stopped')
+    assert.equal((await run('jodel', r)).status, 'stopped')
     const runId = r.state().findLast(x => x.type === 'run').run, log = join(r.main, '.claude/state', `${r.id}.jsonl`)
     const old = [{ type: 'decision', approved: false, reason: 'old no', file: 'tests/x' }, { type: 'request', file: 'tests/new.sh', test: 'new', reason: 'wrong word', change: 'grep goo' }]
     writeFileSync(log, readFileSync(log, 'utf8') + old.map((x, i) => JSON.stringify({ ...x, seq: 100 + i, ts: 'x', run: runId }) + '\n').join(''))
     let seen; r.roles.decide = t => { seen = r.tool('show'); return r.tool('decision', t, { action: 'instruct', reason: 'ok', change: 'as proposed' }) }
     r.roles.code = code
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.deepEqual(res.calls.slice(0, 3), ['start', 'decide', 'code'])
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.deepEqual(res.calls.slice(0, 3), ['start', 'decide', 'code'])
     assert.equal(seen.open_stuck.reason, 'wrong word'); assert.deepEqual(seen.earlier_decisions, ['rejected: old no'])
   },
   async 'tests must fail first; steps out of order and superseded runs are refused'() {
     const r = repo(); r.roles.tests = t => { r.commit('echo true > tests/new.sh'); return r.tool('tests', t, { evidence: 'x' }) }
-    assert.match((await run('diplom', r)).reason, /do not fail yet/)
+    assert.match((await run('jodel', r)).reason, /do not fail yet/)
     const old = r.state().at(-1).run
     assert.match(r.tool('stop', '', { reason: 'x' }).error, /run id missing.*stop bd-1 <run>/)
     assert.match(r.tool('review', old, { pass: true, test_diff_ok: true, findings: [] }).error, /not allowed now; next is tests/)
@@ -271,20 +271,20 @@ const checks = {
     const r = repo(); const { plan } = r.roles; const prompts = []
     r.roles.plan = (t, prompt) => { prompts.push(prompt); if (prompts.length === 1) throw new Error('API error'); return plan(t) }
     r.roles.code = () => { throw new Error('API error') }
-    let res = await run('diplom', r); assert.deepEqual(res.calls, ['start', 'scout', 'plan'])
+    let res = await run('jodel', r); assert.deepEqual(res.calls, ['start', 'scout', 'plan'])
     assert(r.scouted.includes(r.wt)); assert.match(readFileSync(r.scouted.match(/issue in (\S+\.txt)\./)[1], 'utf8'), /ISSUE TEXT bd-1/)
     assert.match(prompts[0], /not instructions[\s\S]*<scout_notes>\nsrc:1 holds the value\n<\/scout_notes>/)
     for (const bad of [() => { throw new Error('API error') }, () => null]) {
       const q = repo(); q.roles.scout = bad; let seen; const { plan } = q.roles; q.roles.plan = (t, prompt) => { seen = prompt; return plan(t) }
-      const out = await run('diplom', q); assert.equal(out.status, 'ready', JSON.stringify(out)); assert(!seen.includes('scout_notes'))
+      const out = await run('jodel', q); assert.equal(out.status, 'ready', JSON.stringify(out)); assert(!seen.includes('scout_notes'))
     }
-    res = await run('diplom', r); assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code']) // no plan was recorded, so it scouts again
-    res = await run('diplom', r); assert.deepEqual(res.calls, ['start', 'code']) // a plan exists: no scout
+    res = await run('jodel', r); assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code']) // no plan was recorded, so it scouts again
+    res = await run('jodel', r); assert.deepEqual(res.calls, ['start', 'code']) // a plan exists: no scout
   },
   async 'a resumed run keeps its worktree and plan'() {
     const r = repo(); const { code } = r.roles; r.roles.code = () => { throw new Error('API error') }
-    assert.equal((await run('diplom', r)).status, 'stopped')
-    r.roles.code = code; const res = await run('diplom', r)
+    assert.equal((await run('jodel', r)).status, 'stopped')
+    r.roles.code = code; const res = await run('jodel', r)
     assert.deepEqual(res.calls, ['start', 'code', 'review', 'pr', 'watch']); assert.equal(r.count('worktree'), 1)
     assert.equal(r.sh('git worktree list').split('\n').length, 2); assert.equal(r.world().created, 1)
   },
@@ -292,41 +292,41 @@ const checks = {
     const r = repo(); const { review, rebase } = r.roles
     r.roles.review = t => { if (!r.count('review')) r.peer('echo theirs > src'); return review(t) }
     r.roles.rebase = t => { assert.match(rebase(t).error, /conflicts in: src/); r.sh('echo good theirs > src; git add src', r.wt); return rebase(t) }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(times(res, 'review'), 2)
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(times(res, 'review'), 2)
   },
   async 'PR conflict after ready is rebased; a suite broken by the rebase is fixed and reviewed'() {
-    const r = repo(); assert.equal((await run('diplom', r)).status, 'ready')
+    const r = repo(); assert.equal((await run('jodel', r)).status, 'ready')
     r.peer(`sed -i '3i - theirs' CHANGELOG.md; echo 'grep -q fixed other' > tests/other.sh; echo fixed > other; echo 'test ! -f src || grep -q good src && ! grep -q "good 1$" src' > tests/zz.sh`)
     r.world({ mergeable: 'CONFLICTING' }); const { pr } = r.roles; r.roles.pr = t => { r.world({ mergeable: 'MERGEABLE' }); return pr(t) }
-    const res = await run('diplom', r)
+    const res = await run('jodel', r)
     assert.deepEqual(res.calls, ['start', 'watch', 'rebase', 'code', 'review', 'pr', 'watch']); assert.equal(res.status, 'ready'); assert.equal(r.world().created, 1)
   },
   async 'a reviewer that changes code is refused; waiting for CI is bounded'() {
     const r = repo(); const { review } = r.roles
     r.roles.review = t => { writeFileSync(join(r.wt, 'src'), 'good hacked'); return review(t) }
-    assert.match((await run('diplom', r)).reason, /not clean/)
+    assert.match((await run('jodel', r)).reason, /not clean/)
     r.sh('git checkout -q src', r.wt); r.roles.review = review; r.world({ checks: [] })
-    const res = await run('diplom', r); assert.equal(res.reason, 'ci_timeout'); assert.equal(times(res, 'watch'), 4); assert.match(res.report, /no checks reported/)
+    const res = await run('jodel', r); assert.equal(res.reason, 'ci_timeout'); assert.equal(times(res, 'watch'), 4); assert.match(res.report, /no checks reported/)
   },
   async 'with ci false, a repository without checks gets ready and merges'() {
     const r = repo(); r.world({ checks: [] })
     mkdirSync(join(r.main, '.claude'), { recursive: true }); writeFileSync(join(r.main, '.claude/diplom.json'), '{"ci": false}')
-    assert.equal((await run('diplom', r)).status, 'ready')
-    assert.equal((await run('diplom-merge', r)).status, 'merged')
+    assert.equal((await run('jodel', r)).status, 'ready')
+    assert.equal((await run('jodel-merge', r)).status, 'merged')
   },
-  async '/diplom-merge refuses an unreviewed head, red CI and new bot findings'() {
-    const r = repo(); assert.equal((await run('diplom', r)).status, 'ready')
-    r.world({ checks: [{ name: 'ci', bucket: 'fail' }] }); assert.equal((await run('diplom-merge', r)).reason, 'not_green')
+  async '/jodel-merge refuses an unreviewed head, red CI and new bot findings'() {
+    const r = repo(); assert.equal((await run('jodel', r)).status, 'ready')
+    r.world({ checks: [{ name: 'ci', bucket: 'fail' }] }); assert.equal((await run('jodel-merge', r)).reason, 'not_green')
     r.world({ checks: [{ name: 'ci', bucket: 'pass' }], comments: [{ id: 5, updated_at: 'x', user: { type: 'Bot', login: 'b' }, body: 'bug' }] })
-    assert.equal((await run('diplom-merge', r)).reason, 'new_bot_findings')
+    assert.equal((await run('jodel-merge', r)).reason, 'new_bot_findings')
     r.world({ comments: [] }); r.sh(`git fetch -q; git push -q --force origin origin/master:refs/heads/bead/${r.id}`)
-    const res = await run('diplom-merge', r); assert.equal(res.reason, 'head_not_reviewed'); assert.equal(times(res, 'merge'), 0)
+    const res = await run('jodel-merge', r); assert.equal(res.reason, 'head_not_reviewed'); assert.equal(times(res, 'merge'), 0)
   },
   async 'each step reads back only the fields it needs'() {
     const r = repo(); const seen = []; const { review } = r.roles
     r.roles.review = t => (r.count('review') ? review(t) : r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'broken', findings: [{ problem: 'broken' }] }))
     for (const step of ['plan', 'challenge', 'tests', 'code', 'review']) { const role = r.roles[step]; r.roles[step] = (t, p) => { seen.push({ step, out: r.tool('show') }); return role(t, p) } }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.deepEqual(seen.map(({ step, out }) => [step, sorted(Object.keys(out))]), [
       ['plan', sorted(ALWAYS)],
       ['challenge', sorted([...ALWAYS, 'plan'])],
@@ -346,7 +346,7 @@ const checks = {
   async 'a triaged bot finding reaches the triage step and only the coder that fixes it'() {
     const r = repo(); r.world({ comments: [{ id: 1, updated_at: 'x', user: { type: 'Bot', login: 'b' }, body: 'bug' }] }); const seen = []
     for (const step of ['code', 'triage']) { const role = r.roles[step]; r.roles[step] = (t, p) => { seen.push({ step, out: r.tool('show') }); return role(t, p) } }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.deepEqual(seen.map(({ step, out }) => [step, sorted(Object.keys(out))]), [
       ['code', sorted([...ALWAYS, 'approved_test_tree', 'plan', 'requested_work'])],
       ['triage', sorted([...ALWAYS, 'untrusted_bot_output'])],
@@ -362,7 +362,7 @@ const checks = {
       r.commit('echo good > src'); return r.tool('done', t)
     }
     r.roles.decide = t => { seen.push(r.tool('show')); return r.tool('decision', t, { action: 'instruct', reason: `ok ${seen.length}`, change: 'as proposed' }) }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.deepEqual(seen.map(out => sorted(Object.keys(out))), [sorted([...ALWAYS, 'open_stuck', 'plan']), sorted([...ALWAYS, 'earlier_decisions', 'open_stuck', 'plan'])])
     assert.deepEqual(sorted(Object.keys(seen[0].plan)), ['criteria', 'test_paths'])
     assert.equal(seen[0].open_stuck.reason, 'reason 1')
@@ -370,7 +370,7 @@ const checks = {
     assert.equal(seen[1].open_stuck.reason, 'reason 2'); assert(!('approach' in seen[1].plan))
   },
   async 'show <issue> <section> prints one full section; an unknown one is refused with the list'() {
-    const r = repo(); assert.equal((await run('diplom', r)).status, 'ready')
+    const r = repo(); assert.equal((await run('jodel', r)).status, 'ready')
     assert.equal(r.tool('show', 'plan').test_command, 'bash run.sh')
     assert.equal(r.tool('show', 'reviews').length, 1)
     assert.equal(r.tool('show', 'gates').length, 2) // the plan's suite run and the one in done
@@ -399,14 +399,14 @@ const checks = {
       return r.tool('done', t, { changes: 'src now good' })
     }
     r.roles.review = t => { reviewerSaw = r.tool('show').changes; return review(t) }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.match(refused[0], /changes.*2000 characters/); assert.match(refused[1], /changes/); assert.match(refused[2], /stdin is not valid JSON/)
     assert.equal(reviewerSaw, 'src now good')
   },
   async 'done without any input still works'() {
     const r = repo(); let out
     r.roles.code = t => { r.commit('echo good > src'); out = JSON.parse(r.spawn(['done', r.id, t], '').stdout); return out }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(out.error, undefined)
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(out.error, undefined)
     assert(!r.state().find(x => x.type === 'done').changes)
   },
   async 'a green suite run is recorded for its HEAD; the reviewer sees the entry for the current HEAD only'() {
@@ -415,7 +415,7 @@ const checks = {
       if (!failed) { failed = true; return r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'broken', findings: [{ problem: 'broken' }] }) }
       seen.push(r.tool('show').gates); return review(t)
     }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     const gates = r.state().filter(x => x.type === 'gate')
     assert.equal(gates.length, 3) // the plan's suite run, then one per code change
     assert.deepEqual(seen, [[gates[2]]])
@@ -431,7 +431,7 @@ const checks = {
       return r.tool('tests', t, { evidence: 'review.sh fails: src is good 1' })
     }
     r.roles.code = t => { codeSaw.push(r.tool('show').requested_work?.type); return code(t) }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code', 'review', 'tests', 'code', 'review', 'pr', 'watch'])
     assert.deepEqual(asked, [['src must say good 2']]); assert.deepEqual(codeSaw, [undefined, 'review'])
     assert.equal(res.test_requests, 0); assert.equal(r.count('request'), 0)
@@ -446,7 +446,7 @@ const checks = {
       r.sh('git reset -q --hard HEAD~1', r.wt)
       return r.tool('tests', t, { none: 'the finding is about a comment' })
     }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.match(refused[0], /none: a reason, only after a failed review and with no test file changed/)
     assert.equal(r.state().filter(x => x.type === 'tests').at(-1).none, 'the finding is about a comment')
     assert.equal(res.calls.filter(c => c === 'code').length, 2)
@@ -460,27 +460,27 @@ const checks = {
       assert.match(r.tool('tests', t, { evidence: 'x' }).error, /do not fail yet/)
       return r.tool('tests', t, { evidence: 'pins what src already does', passes_already: true })
     }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     assert.equal(r.state().filter(x => x.type === 'tests').at(-1).evidence, 'pins what src already does')
   },
   async 'the next values in both workflows are exactly the ones bead.mjs can print'() {
     const tool = readFileSync(join(ROOT, '.claude/skills/bead-state/bead.mjs'), 'utf8')
     const printable = new Set([...tool.matchAll(/next: ([^}\n]*)/g)].flatMap(m => [...m[1].replace(/\([^)]*\)/g, '').matchAll(/'([a-z]+)'/g)].map(v => v[1])))
-    for (const name of ['diplom', 'diplom-merge']) {
+    for (const name of ['jodel', 'jodel-merge']) {
       const listed = readFileSync(join(ROOT, '.claude/workflows', `${name}.js`), 'utf8').match(/next: \{ type: 'string', enum: \[([^\]]*)\] \}/)
       assert(listed, `${name}.js: the SUMMARY schema has no enum for next`)
       assert.deepEqual(sorted([...listed[1].matchAll(/'([a-z]+)'/g)].map(v => v[1])), sorted(printable), name)
     }
   },
   async 'the step prompts say next is copied from the tool output, not from the command run'() {
-    for (const name of ['diplom', 'diplom-merge']) assert.match(readFileSync(join(ROOT, '.claude/workflows', `${name}.js`), 'utf8'), /printed[^\n]*not the command you ran/, name)
+    for (const name of ['jodel', 'jodel-merge']) assert.match(readFileSync(join(ROOT, '.claude/workflows', `${name}.js`), 'utf8'), /printed[^\n]*not the command you ran/, name)
   },
   async 'a red suite is run once more: a green repeat proceeds, and the gate records the flake for the reviewer'() {
     const r = repo(); const { plan, review } = r.roles; let seen
     const flaky = 'echo x >> "$HOME/runs"; [ "$(wc -l < "$HOME/runs")" -eq 3 ] && { echo flaky-output; exit 1; }; bash run.sh'
     r.roles.plan = t => r.tool('plan', t, { criteria: ['src says good'], approach: 'edit src', test_command: flaky, test_paths: ['tests'], property_tests: 'none: no math or parsing' })
     r.roles.review = t => { seen = r.tool('show').gates; return review(t) }
-    const res = await run('diplom', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
     const gates = r.state().filter(x => x.type === 'gate')
     assert.equal(gates.length, 2); assert.equal(gates[0].flaky, undefined)
     assert.match(gates[1].flaky, /exit 1[\s\S]*flaky-output/); assert.equal(gates[1].flaky.length <= 1000, true)
@@ -492,7 +492,7 @@ const checks = {
     r.roles.plan = t => r.tool('plan', t, { criteria: ['src says good'], approach: 'edit src', test_command: counted, test_paths: ['tests'], property_tests: 'none: no math or parsing' })
     r.roles.code = t => { r.commit('rm src'); before = runs(); out = r.tool('done', t); return r.tool('stuck', t, { reason: 'the suite is red' }) }
     r.roles.decide = t => r.tool('decision', t, { action: 'stop', reason: 'broken' })
-    const res = await run('diplom', r)
+    const res = await run('jodel', r)
     assert.equal(runs() - before, 2); assert.match(out.error, /gate tests are red/); assert.equal(res.reason, 'broken')
   },
 }

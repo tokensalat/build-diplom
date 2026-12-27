@@ -1,6 +1,6 @@
 export const meta = {
-  name: 'diplom',
-  description: 'Take one bead from issue to green PR: scout, plan, challenge, failing tests, implementation, review, rebase, PR, bot fixes. Never merges. Usage: /diplom [--base <branch>] <issue-id> [extra guidance], or /diplom [--base <branch>] -- <implementation instruction>. Not for small fixes (one file, clear cause): do those directly.',
+  name: 'jodel',
+  description: 'Take one bead from issue to green PR: scout, plan, challenge, failing tests, implementation, review, rebase, PR, bot fixes. Never merges. Usage: /jodel [--base <branch>] <issue-id> [extra guidance], or /jodel [--base <branch>] -- <implementation instruction>. Not for small fixes (one file, clear cause): do those directly.',
   phases: [
     { title: 'Setup' }, { title: 'Scout' }, { title: 'Plan and tests' }, { title: 'Implement' }, { title: 'Review' }, { title: 'PR' },
   ],
@@ -32,7 +32,7 @@ const SUMMARY = {
 }
 const MAX_STEPS = 40 // backstop; the real limits are counted per issue in bead.mjs
 
-// args is whatever the caller passed: normally the text after /diplom, but maybe a list or an object.
+// args is whatever the caller passed: normally the text after /jodel, but maybe a list or an object.
 let input = args
 if (typeof input === 'string' && /^\s*[[{"]/.test(input)) try { input = JSON.parse(input) } catch {}
 if (Array.isArray(input)) input = input.join(' ')
@@ -51,7 +51,7 @@ if (task) {
   id = ['task', slug, (hash >>> 0).toString(16).padStart(8, '0')].filter(Boolean).join('-')
 }
 if (id.length > 64 || !/^[A-Za-z0-9]+(?:(?:[-_]+|\.)[A-Za-z0-9]+)*$/.test(id)) {
-  return { status: 'stopped', reason: 'invalid_issue_id', report: 'Usage: /diplom <issue-id> [extra guidance], or /diplom -- <implementation instruction>' }
+  return { status: 'stopped', reason: 'invalid_issue_id', report: 'Usage: /jodel <issue-id> [extra guidance], or /jodel -- <implementation instruction>' }
 }
 const text = task || guidance
 if (text.length > 4000) return { status: 'stopped', issue: id, reason: task ? 'task_too_long' : 'guidance_too_long', report: `${text.length} characters; at most 4000. Put the rest in ${task ? 'a file in the repository and name it' : 'the issue'}.` }
@@ -101,7 +101,7 @@ return {
   pr: s?.pr, worktree: s?.worktree, state_file: s?.state_file,
   reviews: s?.reviews, pr_reviews: s?.pr_reviews, bot_fix_rounds: s?.bot_fix_rounds, test_requests: s?.test_requests,
   report: s?.report,
-  what_next: done ? `Look at the PR, then run /diplom-merge ${id}`
-    : limit ? `Read the report. To allow another set of rounds, run this yourself in your own terminal, not through Claude:\ncd "${s.repo}" && node "${s.tool}" human-reset ${id}\nThen run /diplom ${id} again.`
-    : 'See the README section for this reason. /diplom can be run again and resumes from the state file.',
+  what_next: done ? `Look at the PR, then run /jodel-merge ${id}`
+    : limit ? `Read the report. To allow another set of rounds, run this yourself in your own terminal, not through Claude:\ncd "${s.repo}" && node "${s.tool}" human-reset ${id}\nThen run /jodel ${id} again.`
+    : 'See the README section for this reason. /jodel can be run again and resumes from the state file.',
 }

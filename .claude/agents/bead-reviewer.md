@@ -1,6 +1,6 @@
 ---
 name: bead-reviewer
-description: Adversarial, read-only reviewer of one bead's branch. Started by the /diplom workflow only.
+description: Adversarial, read-only reviewer of one bead's branch. Started by the /jodel workflow only.
 model: opus
 tools: Read, Grep, Glob, Bash
 skills:
