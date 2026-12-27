@@ -1,6 +1,6 @@
 ---
 name: bead-state
-description: State file protocol for the /bead and /bead-merge workflow agents. Not for use outside those workflows.
+description: State file protocol for the /diplom and /diplom-merge workflow agents. Not for use outside those workflows.
 user-invocable: false
 ---
 

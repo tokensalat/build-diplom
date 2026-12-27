@@ -1,6 +1,6 @@
 export const meta = {
-  name: 'bead-merge',
-  description: 'Merge the green, reviewed PR of one bead, close the bead, remove the worktree, file follow-ups, recommend the next issue. Usage: /bead-merge <issue-id>',
+  name: 'diplom-merge',
+  description: 'Merge the green, reviewed PR of one bead, close the bead, remove the worktree, file follow-ups, recommend the next issue. Usage: /diplom-merge <issue-id>',
   phases: [{ title: 'Check' }, { title: 'Merge' }, { title: 'Clean up' }, { title: 'Next issue' }],
 }
 
@@ -15,7 +15,7 @@ const SUMMARY = {
 }
 const id = String(args ?? '').trim()
 if (id.length > 64 || !/^[A-Za-z0-9]+(?:(?:[-_]+|\.)[A-Za-z0-9]+)*$/.test(id)) {
-  return { status: 'stopped', reason: 'invalid_issue_id', report: 'Usage: /bead-merge <issue-id>' }
+  return { status: 'stopped', reason: 'invalid_issue_id', report: 'Usage: /diplom-merge <issue-id>' }
 }
 
 let error
@@ -53,6 +53,6 @@ return {
   pr: s?.pr, state_file: s?.state_file, report: s?.report,
   next_issue: next ?? (done && !s.adhoc ? 'no recommendation; run bd ready' : undefined),
   what_next: done ? undefined : s?.reason === 'not_merged' && mergeCommand
-    ? `If the merge was blocked, run it yourself: ${mergeCommand}\nThen run /bead-merge ${id} again for the clean-up.`
-    : `Fix the cause, then run /bead-merge ${id} again. It skips what is already done.`,
+    ? `If the merge was blocked, run it yourself: ${mergeCommand}\nThen run /diplom-merge ${id} again for the clean-up.`
+    : `Fix the cause, then run /diplom-merge ${id} again. It skips what is already done.`,
 }

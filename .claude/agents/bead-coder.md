@@ -1,6 +1,6 @@
 ---
 name: bead-coder
-description: Implements and fixes one bead in its worktree without touching tests. Started by the /bead workflow only.
+description: Implements and fixes one bead in its worktree without touching tests. Started by the /diplom workflow only.
 model: haiku
 tools: Read, Grep, Glob, Bash, Edit, Write
 skills:

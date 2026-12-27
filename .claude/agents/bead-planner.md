@@ -1,6 +1,6 @@
 ---
 name: bead-planner
-description: Plans one bead, writes its failing tests and decides on a stuck coder. Started by the /bead workflow only.
+description: Plans one bead, writes its failing tests and decides on a stuck coder. Started by the /diplom workflow only.
 model: sonnet
 tools: Read, Grep, Glob, Bash, Edit, Write
 skills:

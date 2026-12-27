@@ -1,34 +1,38 @@
 # build-diplom
 
-*"Dann hat man was Eigenes."* A `/bead` and `/bead-merge` workflow for Claude Code that takes one issue to a green PR.
+> *"Da hat man was Eigenes."*
+>
+> Frei nach Loriot
 
-- `/bead <issue>`: plan, challenge of the plan, failing tests, implementation, review, rebase, PR, bot fixes. Ends at a green PR. Never merges. `/bead --base <branch> <issue>` starts from another branch on origin and opens the PR against it; the base cannot change once the worktree exists.
-- `/bead -- <instruction>`: the same without a bead, so `bd` is not needed (at most 4000 characters). The run is named `task-<words>-<hash>`; resume it with that id or the same text, and merge it with `/bead-merge <that id>`. Follow-ups are listed in the report, not filed, and no next issue is recommended.
-- `/bead-merge <issue>`: checks the PR again, merges it, closes the bead, removes the worktree, files follow-ups, recommends the next issue.
+A workflow for [Claude Code](https://claude.com/claude-code) that takes one issue to a green pull request. Several agents plan, test, implement and review it, and a script checks every step. Merging is a separate command that only you start.
 
-| Role | Model | Agent |
-| :- | :- | :- |
-| Search the code before the first plan | Haiku | `scout` (read-only) |
-| Plan, tests, decisions on a stuck coder, next issue | Sonnet | `bead-planner` |
-| Implement and fix | Haiku | `bead-coder` (skills `bead-state`, `bead-coding`) |
-| Rebase, PR, CI, triage, merge, clean-up | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
-| Challenge the plan, review | Opus | `bead-reviewer` (no Edit or Write tool) |
+## Commands
 
-The workflow scripts cannot touch files, so the gates live in `.claude/skills/bead-state/bead.mjs`. It derives the next step from the state file plus git, and refuses any step out of order.
+| Command | What it does |
+| :- | :- |
+| `/diplom <issue>` | Works on the issue until its PR is green. Never merges. |
+| `/diplom -- <instruction>` | The same without an issue, so `bd` is not needed. |
+| `/diplom-merge <issue>` | Checks the PR again, merges it and cleans up. |
 
-## Install, once for all repositories
+An issue is a [beads](https://github.com/gastownhall/beads) issue, read with `bd`.
 
-Needs `node` 18+, `git` 2.40+, `gh` 2.48+ (signed in), `bd`, and a remote `origin`. The base branch is `origin/master` if it exists, else the default branch of `origin`.
+## Install
+
+You need `node` 18+, `git` 2.40+, `gh` 2.48+ (signed in), `bd`, and a repository with a remote `origin` and at least one CI check.
 
     git clone https://github.com/tokensalat/build-diplom && cd build-diplom
     mkdir -p ~/.claude/workflows ~/.claude/agents ~/.claude/skills
     cp -rn .claude/workflows .claude/agents .claude/skills ~/.claude/     # -n: never overwrites
 
-- **Pro plan: dynamic workflows are off by default.** Turn on "Dynamic workflows" in `/config`, or `/bead` does not exist.
-- If you already have a `scout.md`, keep it; `/bead` uses yours. To upgrade, delete the old `bead*` files in the three folders first, because `-n` skips them.
+Then start a new session, or run `/reload-skills`.
+
+- **On the Pro plan, turn on "Dynamic workflows" in `/config`**, or `/diplom` does not exist.
+- To upgrade, first delete the old `bead*` and `diplom*` files in the three folders, because `-n` skips existing files. This also removes the former `/bead` commands.
+- If you already have a `scout.md`, keep it; `/diplom` uses yours.
 - With `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude` everywhere here.
-- Delete old copies of these files from a repository's own `.claude/`: a project workflow or agent wins over the personal one of the same name, while a personal skill wins over the project one, so you would run a mix. Installing per project is no longer supported.
-- Then start a new session, or run `/reload-skills`.
+- Do not also keep copies in a repository's own `.claude/`, or you run a mix of both.
+
+### Permissions
 
 Merge this into the existing `~/.claude/settings.json`; do not replace the file. The deny rule belongs to the reset below. The allow rules are optional and save prompts; replace `/home/you`.
 
@@ -41,28 +45,46 @@ The first step uses the `~` path and later steps the absolute one, hence two rul
 
 Nothing is added to a repository's tracked files. State and worktrees go to `.claude/state/` and `.claude/worktrees/` in its main checkout. If they are not ignored yet, the tool lists them in that clone's `.git/info/exclude`.
 
-## Extra guidance
+## Use
 
-    /bead bd-12 keep the public API as it is, and look at the parser first
+    /diplom bd-12
+    /diplom bd-12 keep the public API as it is, and look at the parser first
+    /diplom --base release-2 bd-12
+    /diplom -- add a --version flag to the CLI
+    /diplom-merge bd-12
 
-The first word is the issue; the rest, up to 4000 characters, is guidance for every role in `/bead`. It is saved in the state file, so later runs still follow it. New text on a later run is added, and where entries disagree the last one counts; to drop earlier guidance, say so. It reaches steps that have not run yet: it does not reopen a recorded plan or tests, and does nothing by itself on an issue that is ready or stopped at a limit. It cannot change roles, limits, gates or the test-change protocol. `/bead-merge` takes only an issue id.
+**Base branch.** The default is `origin/master` if it exists, else the default branch of `origin`. `--base <branch>` picks another branch on `origin` to start from and to open the PR against. It cannot change once the worktree exists.
 
-## Scout
+**Extra guidance.** The first word is the issue; the rest, up to 4000 characters, is guidance for every role in `/diplom`. It is saved in the state file, so later runs still follow it. New text on a later run is added, and where entries disagree the last one counts; to drop earlier guidance, say so. It reaches steps that have not run yet: it does not reopen a recorded plan or tests, and does nothing by itself on an issue that is ready or stopped at a limit. It cannot change roles, limits, gates or the test-change protocol. `/diplom-merge` takes only an issue id.
+
+**Without an issue.** The instruction can have at most 4000 characters. The run is named `task-<words>-<hash>`; resume it with that id or the same text, and merge it with `/diplom-merge <that id>`. Follow-ups are listed in the report, not filed, and no next issue is recommended.
+
+**Merging.** `/diplom-merge` also closes the issue, removes the worktree, files follow-ups and recommends the next issue.
+
+## How it works
+
+1. **Scout:** searches the code.
+2. **Plan:** Opus challenges it once; a failed challenge sends it back.
+3. **Tests:** written first, and they must fail.
+4. **Code:** the coder may not change the tests without approval.
+5. **Review:** by Opus.
+6. **PR:** rebase, CI and bot fixes until green.
+
+| Role | Model | Agent |
+| :- | :- | :- |
+| Search the code before the first plan | Haiku | `scout` (read-only) |
+| Plan, tests, decisions on a stuck coder, next issue | Sonnet | `bead-planner` |
+| Implement and fix | Haiku | `bead-coder` (skills `bead-state`, `bead-coding`) |
+| Rebase, PR, CI, triage, merge, clean-up | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
+| Challenge the plan, review | Opus | `bead-reviewer` (no Edit or Write tool) |
+
+The workflow scripts cannot touch files, so the gates live in `.claude/skills/bead-state/bead.mjs`. It derives the next step from the state file plus git, and refuses any step out of order.
+
+### Scout
 
 `start` saves the output of `bd show` to `.claude/state/<issue>.issue.txt`, because the scout can only read and search. Its notes go into the planner's prompt as unchecked data and are not kept in the state file. It runs only while there is no plan. If it fails, planning goes on without it.
 
-## Green means
-
-At least one check exists, all have finished, none failed or was cancelled; 3 minutes have then passed for bots to comment; every bot comment is fixed or dismissed with a reason; Opus passed exactly this commit. A repo without CI checks therefore stops with `ci_timeout`.
-
-## Limits, counted per issue
-
-- 3 Opus reviews before the PR is opened. After two failed ones the planner plans again with a different design.
-- 2 Opus reviews after it. They cover every change made then: bot fixes, CI fixes, and conflicts or breakage from a rebase. Unused reviews from before the PR do not carry over.
-- 2 bot-fix rounds. Failed CI checks count as bot findings. A finding to fix after round 2 stops the run.
-- 2 stuck rounds. A coder that cannot finish records `stuck`; the planner decides each one. The third stops the run.
-
-Before any test, Opus challenges the plan once; a failed challenge sends it back to the planner.
+### Tests and review
 
 A review finding blocks only if it is a regression, an unmet plan criterion, or an unapproved or weakened test. A failed review records a summary.
 
@@ -70,32 +92,61 @@ The gate tests are the plan's `test_command`, which is not the full suite unless
 
 After a failed review, the planner first writes the tests the findings need, or records `none` with a reason, and only then the coder starts. These are not counted against any limit. A new test must fail, unless it only pins behaviour that already holds and says so (`passes_already`).
 
-Waiting for CI: 4 waits of up to 9 minutes per run.
-
 A red gate run is repeated once. If the repeat is green, the run goes on and the gate records the first run's tail as `flaky`, which the reviewer sees. If it is red twice, the step is refused.
 
 A rebase keeps the review only if the result equals what git merges on its own, changelogs aside, and the gate tests are green. A resolved conflict or any fix goes back to Opus.
 
-## Resetting a limit
+## Green means
+
+At least one check exists, all have finished, none failed or was cancelled; 3 minutes have then passed for bots to comment; every bot comment is fixed or dismissed with a reason; Opus passed exactly this commit. A repo without CI checks therefore stops with `ci_timeout`.
+
+## Limits
+
+Counted per issue:
+
+- 3 Opus reviews before the PR is opened. After two failed ones the planner plans again with a different design.
+- 2 Opus reviews after it. They cover every change made then: bot fixes, CI fixes, and conflicts or breakage from a rebase. Unused reviews from before the PR do not carry over.
+- 2 bot-fix rounds. Failed CI checks count as bot findings. A finding to fix after round 2 stops the run.
+- 2 stuck rounds. A coder that cannot finish records `stuck`; the planner decides each one. The third stops the run.
+
+Waiting for CI: 4 waits of up to 9 minutes per run.
+
+### Resetting a limit
 
 Only you do this, in your own terminal, outside Claude Code (the `!` prefix inside a session does not work either). From anywhere in the repository:
 
     node ~/.claude/skills/bead-state/bead.mjs human-reset <issue>
 
-It works only when the issue is stopped at a limit, shows what was used, and asks you to type the issue id. It then appends a `reset` record. All limits count from that record on; the history stays. `/bead <issue>` continues where it stopped. Every later report lists the resets with their time, so you would notice one that is not yours.
+It works only when the issue is stopped at a limit, shows what was used, and asks you to type the issue id. It then appends a `reset` record. All limits count from that record on; the history stays. `/diplom <issue>` continues where it stopped. Every later report lists the resets with their time, so you would notice one that is not yours.
 
 The deny rule `Bash(*human-reset*)` from the install section goes with this. Deny rules in settings also apply to subagents, workflow agents included.
 
 What keeps agents out: the tool refuses without a real terminal and refuses in any process that a Claude Code tool started (`CLAUDE_CODE_CHILD_SESSION`, Claude Code 2.1.172+), and the deny rule blocks the command text. What this does not stop: an agent that sets out to cheat can hide the command text, clear the variable and fake a terminal, or write a `reset` line into the JSONL with its own script. An agent with a shell under your user account has your file access, so only a sandbox or a separate account would close that.
 
-## State: `.claude/state/<issue>.jsonl`
+## When it stops
 
-Append-only. Every record has `seq, ts, run, type`. Only the newest run may write; an older one is refused.
+Running the same command again always resumes; finished steps are not redone.
+
+| reason | what to do |
+| :- | :- |
+| `review_limit`, `pr_review_limit`, `bot_fix_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/diplom` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch, its PR and the state file. |
+| `ci_timeout` | Look at CI, run `/diplom` again. |
+| `pr_closed`, `pr_merged`, `pr_head_moved` | Someone changed the PR. Merged: run `/diplom-merge`. Otherwise reopen it or restore its head, then run `/diplom`. |
+| `not_ready`, `head_not_reviewed`, `new_bot_findings`, `not_green`, `not_mergeable`, `changes_requested` | `/diplom-merge` did nothing. Fix the cause or run `/diplom` (it handles new findings, red CI and conflicts). |
+| `not_merged` | The merge was blocked or is queued. Run the printed command yourself, then `/diplom-merge` again for the clean-up. |
+| `cleanup_incomplete` | Merged, but something is left, such as a dirty worktree. Fix it, run `/diplom-merge` again. |
+| anything else | A role gave up or a gate refused; the text says why. Fix it, run again. |
+
+Do not run two workflows on one issue at once: the state file is protected, the shared worktree is not.
+
+## State file
+
+`.claude/state/<issue>.jsonl`. Append-only. Every record has `seq, ts, run, type`. Only the newest run may write; an older one is refused.
 
 | type | written by | content |
 | :- | :- | :- |
 | `run`, `worktree` | tool | start of a run; worktree path and branch |
-| `guidance` | you | the extra text given to `/bead` |
+| `guidance` | you | the extra text given to `/diplom` |
 | `base` | tool | the branch given with `--base` |
 | `plan` | Sonnet | criteria, test command, `test_paths`, `allowed_test_edits`, notes, optional `map` and `probe`; the last one counts |
 | `challenge` | Opus | pass, findings on the plan |
@@ -109,33 +160,21 @@ Append-only. Every record has `seq, ts, run, type`. Only the newest run may writ
 | `pr`, `watch`, `triage` | Haiku | PR number and head; CI and bot findings; verdict per finding |
 | `stop` | any | reason and detail |
 | `reset` | you | the limit that was hit and what was used |
-| `merge_check`, `merged`, `followup`, `finished` | Haiku | `/bead-merge` progress |
-
-## When it stops
-
-Running the same command again always resumes; finished steps are not redone.
-
-| reason | what to do |
-| :- | :- |
-| `review_limit`, `pr_review_limit`, `bot_fix_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/bead` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch, its PR and the state file. |
-| `ci_timeout` | Look at CI, run `/bead` again. |
-| `pr_closed`, `pr_merged`, `pr_head_moved` | Someone changed the PR. Merged: run `/bead-merge`. Otherwise reopen it or restore its head, then run `/bead`. |
-| `not_ready`, `head_not_reviewed`, `new_bot_findings`, `not_green`, `not_mergeable`, `changes_requested` | `/bead-merge` did nothing. Fix the cause or run `/bead` (it handles new findings, red CI and conflicts). |
-| `not_merged` | The merge was blocked or is queued. Run the printed command yourself, then `/bead-merge` again for the clean-up. |
-| `cleanup_incomplete` | Merged, but something is left, such as a dirty worktree. Fix it, run `/bead-merge` again. |
-| anything else | A role gave up or a gate refused; the text says why. Fix it, run again. |
-
-Do not run two workflows on one issue at once: the state file is protected, the shared worktree is not.
+| `merge_check`, `merged`, `followup`, `finished` | Haiku | `/diplom-merge` progress |
 
 ## Known limits
 
 - Test protection is per file. Tests inside source files are only checked by Opus. Approving an edit opens that file; Opus checks the content.
 - An agent with a shell could forge the state file. The gates stop mistakes, not sabotage.
-- Bot comments that arrive after the 3 minutes are caught by `/bead-merge`, not `/bead`.
+- Bot comments that arrive after the 3 minutes are caught by `/diplom-merge`, not `/diplom`.
 
-## Check
+## Development
 
-    node check.mjs
+node check.mjs
     node --test .claude/skills/bead-state/bead.test.mjs
 
 Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with fake `gh` and `bd`.
+
+## License
+
+[MIT](LICENSE)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// State machine and gates for /bead and /bead-merge. Workflow scripts cannot touch the
+// State machine and gates for /diplom and /diplom-merge. Workflow scripts cannot touch the
 // filesystem, so every agent goes through this file; it alone appends to the state JSONL.
 //   node bead.mjs <command> <issue> [run]     (JSON input on stdin where a command takes it)
 // Installed once under ~/.claude; the repository is the one of the current directory.
@@ -443,25 +443,25 @@ const commands = {
     need(buf.toString('utf8', 0, readSync(0, buf)).trim() === id, 'not confirmed; nothing changed')
     run = last(recs, 'run').run
     append('reset', { limit: n.reason, used: used(recs) })
-    console.log(`Reset recorded in ${FILE}. Continue with: /bead ${id}`)
+    console.log(`Reset recorded in ${FILE}. Continue with: /diplom ${id}`)
     process.exit(0)
   },
 
   'merge-start'() {
     const before = read(), pr = last(before, 'pr')
-    need(pr, 'no PR recorded for this issue; run /bead first')
+    need(pr, 'no PR recorded for this issue; run /diplom first')
     begin('merge')
     if (last(before, 'merged')) return
     const fail = (reason, detail) => append('stop', { reason, detail })
     const o = observe(pr, before)
     if (o.view.state === 'MERGED') return append('merged', { head: o.view.headRefOid })
     if (o.view.state !== 'OPEN') return fail('pr_closed', 'the PR was closed without merging')
-    if (!existsSync(WT)) return fail('not_ready', 'the worktree is missing; run /bead')
+    if (!existsSync(WT)) return fail('not_ready', 'the worktree is missing; run /diplom')
     const n = next(read())
-    if (!['watch', 'ready'].includes(n.next)) return fail('not_ready', `/bead has work left: ${n.next} ${n.reason ?? ''}`)
+    if (!['watch', 'ready'].includes(n.next)) return fail('not_ready', `/diplom has work left: ${n.next} ${n.reason ?? ''}`)
     if (o.view.headRefOid !== reviewedHead(before)) return fail('head_not_reviewed', `PR head ${o.view.headRefOid} is not the reviewed commit`)
     if (o.ci !== 'pass') return fail('not_green', o.checks ? `CI is ${o.ci}` : 'no checks reported')
-    if (o.findings.length) return fail('new_bot_findings', 'untriaged bot comments; run /bead')
+    if (o.findings.length) return fail('new_bot_findings', 'untriaged bot comments; run /diplom')
     if (o.view.mergeable !== 'MERGEABLE') return fail('not_mergeable', `GitHub says ${o.view.mergeable}`)
     if (o.view.reviewDecision === 'CHANGES_REQUESTED') return fail('changes_requested', 'a reviewer requested changes')
     const method = gh('repo', 'view', '--json', 'viewerDefaultMergeMethod').viewerDefaultMergeMethod.toLowerCase()

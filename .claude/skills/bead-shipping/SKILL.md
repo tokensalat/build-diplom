@@ -1,6 +1,6 @@
 ---
 name: bead-shipping
-description: Rebase, PR, CI, triage and merge steps for the bead-pr agent of the /bead workflows. Not for use outside those workflows.
+description: Rebase, PR, CI, triage and merge steps for the bead-pr agent of the /diplom workflows. Not for use outside those workflows.
 user-invocable: false
 ---
 
