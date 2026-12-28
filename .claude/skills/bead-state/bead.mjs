@@ -309,6 +309,26 @@ function skipRecord(plan, raw) {
   return { ...s, criteria_count: plan.criteria.length, counted_files: files, risky_paths: risky ?? null, risky_matches: matches, vetoes }
 }
 
+// merge=union drops the blank line where two new entries meet, which format checks reject. Puts it back before
+// each heading that touches text in the result but in neither side. Returns what the commit hook said if it refused.
+function spaceChangelogs(from) {
+  const files = names(git('diff', '--no-renames', '--name-only', '-z', forkPoint(), 'HEAD', '--', `:(glob)**/${CHANGELOG}`))
+  const fixed = files.filter(file => {
+    if (!existsSync(join(WT, file))) return false
+    const sides = [from, forkPoint()].map(c => sh('git', ['show', `${c}:${file}`], { cwd: WT, ok: [0, 128] }).stdout)
+    const text = readFileSync(join(WT, file), 'utf8'), lines = text.split('\n')
+    const out = lines.flatMap((line, i) => {
+      const prev = lines[i - 1]
+      return /^#{1,6} /.test(line) && prev?.trim() && !sides.some(s => s.includes(`${prev}\n${line}`)) ? [prev.endsWith('\r') ? '\r' : '', line] : [line]
+    }).join('\n')
+    if (out !== text) writeFileSync(join(WT, file), out)
+    return out !== text
+  })
+  if (!fixed.length) return
+  const r = sh('git', ['commit', '-q', '--amend', '--no-edit', '--', ...fixed], { cwd: WT, ok: [0, 1] })
+  if (r.status) return (r.stdout + r.stderr).slice(-1500)
+}
+
 // Rebases the branch on the base, or continues a stopped rebase, and records the result.
 // Changelog conflicts keep both sides mechanically.
 function rebaseOnto(recs) {
@@ -321,12 +341,14 @@ function rebaseOnto(recs) {
   if (rebasing()) return { conflicts: git('diff', '--name-only', '--diff-filter=U'), output: (r.stdout + r.stderr).slice(-1500) }
   need(r.status === 0, `rebase failed: ${r.stderr}`)
   const from = recordedHead(recs), oldBase = git('merge-base', from, baseRef())
+  const refused = spaceChangelogs(from)
   // The review carries over only if the result is what git merges on its own, changelogs aside.
   const other = names(git('diff', '--no-renames', '--name-only', '-z', movedTree(from, oldBase), 'HEAD', '--', '.', `:(exclude,glob)**/${CHANGELOG}`))
   const failed = runSetup() // the new base may bring other dependencies
   const s = gatedSuite(recs), bad = unapproved(recs), problems = []
   if (failed) problems.push(`the setup command failed after the rebase:\n${failed}`)
   if (!s.green) problems.push(`the gate tests are red after the rebase:\n${s.tail}`)
+  if (refused) problems.push(`the commit hook refused the blank lines restored in the changelog; commit them with the fix:\n${refused}`)
   if (bad.length) problems.push(`test files differ from the approved ones after the rebase: ${bad}`)
   const carried = !other.length && !problems.length
   append('rebase', { from, head: head(), carried, problems })

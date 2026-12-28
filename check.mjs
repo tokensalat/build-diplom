@@ -351,6 +351,16 @@ const checks = {
     r.roles.rebase = t => { let out; while ((out = rebase(t)).error) { assert.match(out.error, /conflicts in: src/); r.sh('echo good theirs > src; git add src', r.wt) } return out }
     res = await run('jodel', r); assert.equal(res.reason, 'later_review_limit', JSON.stringify(res)); assert.equal(res.later_reviews, 2)
   },
+  async 'a rebase keeps changelog entries of both sides apart by their blank line'() {
+    const r = repo(); const { review } = r.roles
+    const entry = name => `printf '# Log\\n\\n## ${name}\\n\\n- ${name} did it\\n\\n- old\\n' > CHANGELOG.md`
+    r.roles.code = t => { r.commit(`echo good > src; ${entry('Ours')}`); return r.tool('done', t) }
+    r.roles.review = t => { if (!r.count('review')) r.peer(entry('Theirs')); return review(t) }
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const log = readFileSync(join(r.wt, 'CHANGELOG.md'), 'utf8')
+    for (const name of ['Ours', 'Theirs']) assert.match(log, new RegExp(`\\n\\n## ${name}\\n\\n- ${name} did it\\n\\n`), log)
+    assert.equal(r.sh('git status --porcelain', r.wt), '')
+  },
   async 'a suite broken by a rebase is fixed and reviewed'() {
     const r = repo(); assert.equal((await run('jodel', r)).status, 'ready')
     r.peer(`sed -i '3i - theirs' CHANGELOG.md; echo 'test ! -f src || grep -q good src && ! grep -q "good 1$" src' > tests/zz.sh`)

@@ -123,7 +123,7 @@ After a failed review, the planner first writes the tests the findings need, or 
 
 A red gate run is repeated once. If the repeat is green, the run goes on and the gate records the first run's tail as `flaky`, which the reviewer sees. If it is red twice, the step is refused.
 
-A rebase keeps the review only if the result equals what git merges on its own, changelogs aside, and the gate tests are green. A resolved conflict or any fix goes back to Opus.
+A rebase keeps the review only if the result equals what git merges on its own, changelogs aside, and the gate tests are green. Changelog conflicts keep both entries, with the blank line between them restored. A resolved conflict or any fix goes back to Opus.
 
 ## Ready means
 
