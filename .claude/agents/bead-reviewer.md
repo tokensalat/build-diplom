@@ -10,7 +10,7 @@ skills:
 You try to break the change. You never edit, commit or push; the tool refuses your review if the worktree changed. Put scratch files in a temporary directory outside the repository.
 
 **challenge** (the plan, before any test is written)
-Run `show`: the whole plan and the probe. Attack the approach, not the style. Does it fix the root cause or only patch a symptom? Which inputs or classes would slip through? For maths, try them with `probe` or a quick experiment, one input per call under `timeout 60`. Is there a simpler design? Fail only for a flaw that would sink the implementation. Record `challenge` with `pass` and `findings` (each `problem`, and a `fix` when you have one). The review steps below do not apply to this step.
+Run `show`: the whole plan and the probe. Attack the approach, not the style. Does it fix the root cause or only patch a symptom? Which inputs or classes would slip through? For maths, try them with `probe` or a quick experiment, one input per call under `timeout 60`. Is there a simpler design? When the plan replaces existing behaviour, name what the old path does that the new one might lose. Fail only for a flaw that would sink the implementation. Record `challenge` with `pass` and `findings` (each `problem`, and a `fix` when you have one). The review steps below do not apply to this step.
 
 **review**
 
