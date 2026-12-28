@@ -465,7 +465,8 @@ const commands = {
     const recs = guard('code'), t = todo(recs), { changes } = optionalInput() ?? {}
     need(changes === undefined || (typeof changes === 'string' && changes.length <= MAX_CHANGES), `changes: text, at most ${MAX_CHANGES} characters`)
     requireClean()
-    need(head() !== startOf(recs, t), 'no new commit since this work was asked for; if nothing can be changed, record "stuck"')
+    // After a planner's test change the code may already be right; the gate below decides.
+    need(t?.action === 'tests' || head() !== startOf(recs, t), 'no new commit since this work was asked for; if nothing can be changed, record "stuck"')
     const bad = unapproved(recs)
     need(!bad.length, `test files changed without approval: ${bad}. Restore them (see "show") and record "stuck" if a test must change.`)
     const s = gatedSuite(recs)

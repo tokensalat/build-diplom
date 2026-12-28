@@ -257,6 +257,20 @@ const checks = {
     assert.match(seen[0], /without approval: tests\/new\.sh/); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(times(res, 'decide'), 1)
     assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code', 'decide', 'tests', 'code', 'review'])
   },
+  async 'a planner test change that leaves nothing to code: done needs no new commit'() {
+    const r = repo(); const { tests } = r.roles; let out
+    r.roles.code = t => {
+      if (r.count('stuck')) return (out = r.tool('done', t))
+      r.commit('echo good > src'); return r.tool('stuck', t, { reason: 'tests/new.sh is wrong' })
+    }
+    r.roles.decide = t => r.tool('decision', t, { action: 'tests', reason: 'the test was wrong', change: 'src must say good' })
+    r.roles.tests = t => {
+      if (r.tool('show').requested_work?.action !== 'tests') return tests(t)
+      r.commit(`echo 'grep -qx good src' > tests/new.sh`, 'tests')
+      return r.tool('tests', t, { evidence: 'the corrected test pins src as good', passes_already: true })
+    }
+    const res = await run('jodel', r); assert.equal(out.error, undefined); assert.equal(res.status, 'ready', JSON.stringify(res))
+  },
   async 'a stuck coder: stuck rounds are limited to two; a third ends the run; the coder cannot stop'() {
     const r = repo(); let coderStop
     r.roles.code = t => { coderStop = r.tool('stop', t, { reason: 'x' }).error; return r.tool('stuck', t, { reason: 'the test is wrong' }) }
