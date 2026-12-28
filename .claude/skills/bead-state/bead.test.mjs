@@ -222,6 +222,13 @@ test('a challenge is shown the plan, which holds the probe', t => {
   assert.equal(out.probe, undefined)
 })
 
+test('the first tests step is shown the notes of a passing challenge', t => {
+  const b = startIssue(t)
+  step(b, 'plan', PLAN)
+  step(b, 'challenge', { pass: true, findings: [{ problem: 'typed or expanded sides?' }] })
+  assert.equal(bead(b.repo, ['show', ID]).challenge.findings[0].problem, 'typed or expanded sides?')
+})
+
 test('a replanned step is shown the previous plan without its property tests', t => {
   const b = startIssue(t)
   const probe = { build_base: 'HEAD', command: 'true', timeout_seconds: 5 }

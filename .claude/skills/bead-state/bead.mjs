@@ -620,7 +620,7 @@ const commands = {
 const READS = {
   challenge: ['plan'],
   plan: ['challenge', 'earlier_findings', 'previous_plan'],
-  tests: ['plan', 'requested_work', 'unapproved_test_edits'],
+  tests: ['plan', 'challenge', 'requested_work', 'unapproved_test_edits'],
   code: ['plan', 'requested_work', 'approved_test_tree', 'unapproved_test_edits', 'map'],
   decide: ['plan', 'open_stuck', 'earlier_decisions'],
   review: ['plan', 'approved_test_tree', 'unapproved_test_edits', 'earlier_findings', 'map', 'changes', 'gates', 'probe'],
@@ -673,7 +673,11 @@ function fieldsOf(recs, step) {
   return {
     plan: () => PLAN_FIELDS[step] ? pick(plan, PLAN_FIELDS[step]) : plan,
     previous_plan: () => pick(plan, ['criteria', 'approach', 'test_command', 'test_paths', 'probe']),
-    challenge: () => last(recs, 'challenge'),
+    // A failed challenge goes to the planner; the notes of a passing one go to the first tests, or nobody sees them.
+    challenge: () => {
+      const c = last(recs, 'challenge')
+      return step !== 'tests' || (!tests && c?.pass && c.findings.length) ? c : undefined
+    },
     requested_work: () => requestedWork(recs, open, step),
     approved_test_tree: () => approving ? movedTree(tests.commit, tests.base) : undefined, // git diff <this> HEAD -- <test_paths> = edits since approval
     unapproved_test_edits: () => approving ? unapproved(recs) : undefined,
