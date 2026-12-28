@@ -236,6 +236,10 @@ function report(recs) {
   return out.join('\n').slice(0, 6000)
 }
 
+// The issue's title as one line, for a commit or a pull request.
+const titleOf = recs => { const task = taskOf(recs); return task ? task.split('\n')[0].slice(0, 70) : issue().title }
+const quote = s => `'${s.replaceAll("'", `'\\''`)}'` // one shell word
+
 // ---- commands -----------------------------------------------------------------------
 const guard = want => {
   const recs = read()
@@ -261,7 +265,7 @@ function begin(workflow, options = {}) {
 function version() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '../..'), hash = createHash('sha256')
   for (const f of ['skills/bead-state/bead.mjs', 'skills/bead-state/SKILL.md', 'skills/bead-coding/SKILL.md', 'skills/bead-shipping/SKILL.md',
-    'workflows/jodel.js', 'workflows/jodel-merge.js', 'agents/bead-planner.md', 'agents/bead-coder.md', 'agents/bead-reviewer.md', 'agents/bead-pr.md', 'agents/scout.md']) {
+    'skills/jodel/SKILL.md', 'workflows/jodel-run.js', 'workflows/jodel-merge.js', 'agents/bead-planner.md', 'agents/bead-coder.md', 'agents/bead-reviewer.md', 'agents/bead-pr.md', 'agents/scout.md']) {
     if (existsSync(join(root, f))) hash.update(f).update(readFileSync(join(root, f)))
   }
   return hash.digest('hex').slice(0, 12)
@@ -516,8 +520,7 @@ const commands = {
     const h = head()
     if (reviewedHead(recs) !== h) return fail('needs_review', 'this commit has not passed review; run /jodel')
     const onto = git('rev-parse', baseRef()), local = tip(`refs/heads/${BASE}`)
-    const task = taskOf(recs), title = task ? task.split('\n')[0].slice(0, 70) : issue().title
-    const commit = last(recs, 'run').squash ? git('commit-tree', `${h}^{tree}`, '-p', onto, '-m', `${id}: ${title}`) : h
+    const commit = last(recs, 'run').squash ? git('commit-tree', `${h}^{tree}`, '-p', onto, '-m', `${id}: ${titleOf(recs)}`) : h
     // Where the base is checked out, its files must move with it; elsewhere only the ref does.
     const checkout = sh('git', ['worktree', 'list', '--porcelain']).split('\n\n').find(w => w.split('\n').includes(`branch refs/heads/${BASE}`))
     const r = checkout
@@ -542,6 +545,35 @@ const commands = {
       if (r.status === 0) { filed.add(f.title); append('followup', { title: f.title, bead: r.stdout.trim() }) }
     }
     if (left.length) append('stop', { reason: 'cleanup_incomplete', detail: left.join('; ') }); else append('finished')
+  },
+  // The commands that publish a ready branch as a pull request. The agent runs them, not this tool, so that
+  // permission rules on "git push" see them.
+  pr() {
+    const recs = guard('ready')
+    requireClean()
+    fetchBase()
+    // A branch started from unpushed local commits would publish them too.
+    if (!isAncestor(forkPoint(), `refs/remotes/origin/${BASE}`)) {
+      console.log(JSON.stringify({ blocked: `local ${BASE} has commits that are not on origin, and the pull request would publish them; push ${BASE} first, then run /jodel --pr again` })); process.exit(0)
+    }
+    const h = head(), remote = tip(`refs/remotes/origin/${BRANCH}`)
+    // After a rebase the branch must be overwritten, but only if origin still has exactly what a run pushed.
+    const lease = remote && !isAncestor(remote, h) && recs.some(r => r.type === 'pr' && r.head === remote) ? ` --force-with-lease=${BRANCH}:${remote}` : ''
+    const changes = recs.filter(r => r.type === 'done' && r.changes).map(r => r.changes)
+    const body = [`Issue: ${id}`, '## Acceptance criteria', last(recs, 'plan').criteria.map(c => `- ${c}`).join('\n'),
+      ...(changes.length ? ['## Changes', changes.join('\n\n')] : []), `Reviewed by /jodel at ${h}.`].join('\n\n')
+    const file = join(MAIN, '.claude/state', `${id}.pr.md`)
+    writeFileSync(file, body.replace(/@(?=\w)/g, '@\u200b') + '\n') // so that GitHub notifies nobody
+    // Named, so that gh does not pick the parent of a fork. Without any password the URL may hold.
+    const repo = quote(sh('git', ['remote', 'get-url', 'origin']).replace(/^(https?:\/\/)[^/@]*@/, '$1'))
+    const title = `${id}: ${titleOf(recs)}`.replace(/[^\p{L}\p{N} .,:_()/#+-]+/gu, ' ')
+    const where = `--repo ${repo} --head ${BRANCH} --base ${quote(BASE)}`
+    append('pr', { head: h })
+    console.log(JSON.stringify({
+      push: `git push${lease} origin ${BRANCH}`,
+      find: `gh pr list ${where} --state open --json url --jq '.[0].url // empty'`,
+      create: `gh pr create ${where} --title ${quote(title)} --body-file ${quote(file)}`,
+    })); process.exit(0)
   },
   // Read-only. `show <issue>` gives the current step only what it reads; `show <issue> <section>` one full section.
   show() {

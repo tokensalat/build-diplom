@@ -14,7 +14,7 @@ You get a commit to look at. Merging is a separate command that only you start. 
 
 | Command | What it does |
 | :- | :- |
-| `/jodel <issue>` | Works on the issue until a reviewed commit is in its worktree. Never pushes, opens a PR or merges. Stops early if the change looks tiny. |
+| `/jodel <issue>` | Works on the issue until a reviewed commit is in its worktree. Never merges; pushes and opens a PR only with `--pr`. Stops early if the change looks tiny. |
 | `/jodel -- <instruction>` | The same without an issue, so `bd` is not needed. |
 | `/jodel-merge <issue> [instructions]` | Merges that branch into your local base branch and cleans up. Pushes only if you ask. |
 
@@ -22,7 +22,7 @@ An issue is a [beads](https://github.com/gastownhall/beads) issue, read with `bd
 
 ## Install
 
-You need `node` 18+, `git` 2.40+, `bd` (not for `/jodel -- <instruction>`), and a repository with a remote `origin`.
+You need `node` 18+, `git` 2.40+, `bd` (not for `/jodel -- <instruction>`), and a repository with a remote `origin`. `--pr` also needs `gh`, logged in, and `origin` on GitHub.
 
     git clone https://github.com/tokensalat/build-diplom && cd build-diplom
     mkdir -p ~/.claude/workflows ~/.claude/agents ~/.claude/skills
@@ -30,7 +30,7 @@ You need `node` 18+, `git` 2.40+, `bd` (not for `/jodel -- <instruction>`), and 
 
 Then start a new session, or run `/reload-skills`.
 
-- **On the Pro plan, turn on "Dynamic workflows" in `/config`**, or `/jodel` does not exist.
+- **On the Pro plan, turn on "Dynamic workflows" in `/config`**, or `/jodel` cannot run. It is a small skill that starts the `jodel-run` workflow.
 - To upgrade, first delete the old `bead*`, `diplom*` and `jodel*` files in the three folders, because `-n` skips existing files. This also removes the former `/bead` commands.
 - If you already have a `scout.md`, keep it; `/jodel` uses yours.
 - With `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude` everywhere here.
@@ -47,7 +47,7 @@ Merge this into the existing `~/.claude/settings.json`; do not replace the file.
         "allow": ["Bash(node ~/.claude/skills/bead-state/bead.mjs *)",
                   "Bash(node \"/home/you/.claude/skills/bead-state/bead.mjs\" *)"] } }
 
-The first step uses the `~` path and later steps the absolute one, hence two rules. You may also want to allow a repository's test command. The tool itself fetches, rebases, moves the local base branch on `/jodel-merge`, and runs `bd close` and `bd create`; a push is always a plain visible command.
+The first step uses the `~` path and later steps the absolute one, hence two rules. You may also want to allow a repository's test command. The tool itself fetches, rebases, moves the local base branch on `/jodel-merge`, and runs `bd close` and `bd create`; a push or PR is always a plain visible command.
 
 ## Use
 
@@ -55,10 +55,13 @@ The first step uses the `~` path and later steps the absolute one, hence two rul
     /jodel bd-12 keep the public API as it is, and look at the parser first
     /jodel --base release-2 bd-12
     /jodel --anyway bd-12
+    /jodel --pr bd-12
     /jodel -- add a --version flag to the CLI
     /jodel-merge bd-12
 
 **Tiny changes.** Before the first plan, the scout judges the size. If it is sure the cause is clear and the change is a few lines in one file, the run stops and tells you to fix it directly. `--anyway`, before the issue or `--`, runs it regardless. It is a guess by Haiku from a search.
+
+**Pull request.** With `--pr`, a run that ends ready pushes `bead/<issue>` and opens a PR against the base branch. Its text is the issue title, the acceptance criteria and the coder's notes on the changes. A later run updates the branch and opens no second PR. If the branch started from local commits that are not on `origin`, nothing is published. You merge the PR on GitHub and close the issue yourself; `/jodel-merge` is for merging locally.
 
 **Config file.** Optional `.claude/diplom.json` in the repository's main checkout. All keys are optional (`risky_paths` is described under [Judging runs](#judging-runs)):
 
@@ -182,6 +185,7 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | `review` | Opus | commit, pass, summary if failed, findings, follow-ups |
 | `rebase` | Haiku | from, to, whether the review carries over, problems |
 | `stop` | any | reason and detail |
+| `pr` | tool | the commit handed over for a PR |
 | `reset` | you | the limit that was hit and what was used |
 | `merged`, `followup`, `finished` | Haiku | `/jodel-merge` progress; `merged` has the commit and base branch. Its `run` record has `squash` and `keep` |
 

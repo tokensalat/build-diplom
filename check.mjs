@@ -17,6 +17,13 @@ if (is('close')) { w.status = 'closed'; save() }
 if (is('create')) { w.filed.push(a[1]); save(); console.log('new-' + w.filed.length) }
 `
 const temps = []
+// Logs its arguments; "pr list" answers with the pull request once one was created.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require('fs'), f = process.env.FAKE + '.gh', a = process.argv.slice(2)
+const calls = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f)) : []
+if (a[1] === 'create' || calls.some(c => c[1] === 'create')) console.log('https://github.com/o/r/pull/1')
+fs.writeFileSync(f, JSON.stringify([...calls, a]))
+`
 function repo(id = 'bd-1', base = 'master') {
   const dir = mkdtempSync(join(tmpdir(), 'bead-check-')); temps.push(dir)
   // As installed: everything under ~/.claude, and a repository that has no .claude of its own.
@@ -24,6 +31,7 @@ function repo(id = 'bd-1', base = 'master') {
   const main = join(dir, 'main'), bin = join(dir, 'bin'), fake = join(dir, 'fake.json')
   mkdirSync(main); mkdirSync(bin)
   writeFileSync(join(bin, 'bd'), FAKE, { mode: 0o755 })
+  writeFileSync(join(bin, 'gh'), FAKE_GH, { mode: 0o755 })
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: fake, HOME: home, CLAUDE_CODE_CHILD_SESSION: '',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
   const sh = (c, cwd = main) => execFileSync('bash', ['-ec', c], { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -39,6 +47,7 @@ function repo(id = 'bd-1', base = 'master') {
     state: () => readFileSync(join(main, '.claude/state', `${id}.jsonl`), 'utf8').trim().split('\n').map(JSON.parse) }
   // The real command line from a prompt, through a real shell.
   const prompted = (prompt, re) => spawnSync('bash', ['-c', prompt.match(re)[0]], { cwd: main, env, encoding: 'utf8' })
+  r.gh = () => existsSync(`${fake}.gh`) ? JSON.parse(readFileSync(`${fake}.gh`)) : []
   r.count = t => r.state().filter(x => x.type === t).length
   r.tool = (c, run, input) => { const p = spawnSync('node', [TOOL, c, id, run ?? ''], { cwd: main, env, encoding: 'utf8', input: JSON.stringify(input ?? {}) }); assert(p.stdout, p.stderr); return JSON.parse(p.stdout) }
   r.spawn = (args, input) => spawnSync('node', [TOOL, ...args], { cwd: main, env, encoding: 'utf8', input }) // raw stdin, e.g. none at all
@@ -65,12 +74,19 @@ function repo(id = 'bd-1', base = 'master') {
     push: (_, prompt) => { const p = prompted(prompt, /^git push .*/m); return { pushed: p.status === 0, detail: p.stderr } },
     finish: run => r.tool('finish', run),
     recommend: () => ({ issue: 'bd-2', reason: 'highest priority' }),
+    pr: (_, prompt) => {
+      const out = JSON.parse(prompted(prompt, /node "[^"]+" pr \S+ \S+/).stdout)
+      if (!out.push) return { url: '', detail: out.blocked ?? out.error }
+      const bash = c => spawnSync('bash', ['-c', c], { cwd: main, env, encoding: 'utf8' })
+      const pushed = bash(out.push); if (pushed.status) return { url: '', detail: pushed.stderr }
+      return { url: bash(out.find).stdout.trim() || bash(out.create).stdout.trim(), detail: '' }
+    },
   }
   return r
 }
-const scripts = Object.fromEntries(['jodel', 'jodel-merge'].map(n => [n, readFileSync(join(ROOT, '.claude/workflows', `${n}.js`), 'utf8').replace('export const meta', 'const meta')]))
+const scripts = Object.fromEntries(['jodel', 'jodel-merge'].map(n => [n, readFileSync(join(ROOT, '.claude/workflows', `${n === 'jodel' ? 'jodel-run' : n}.js`), 'utf8').replace('export const meta', 'const meta')]))
 const AsyncFunction = (async () => {}).constructor
-const MODEL = { start: 'haiku', scout: 'haiku', plan: 'sonnet', tests: 'sonnet', challenge: 'opus', decide: 'sonnet', code: 'haiku', review: 'opus', rebase: 'haiku', options: 'haiku', 'merge-start': 'haiku', merge: 'haiku', push: 'haiku', finish: 'haiku', recommend: 'sonnet' }
+const MODEL = { start: 'haiku', scout: 'haiku', plan: 'sonnet', tests: 'sonnet', challenge: 'opus', decide: 'sonnet', code: 'haiku', review: 'opus', rebase: 'haiku', options: 'haiku', pr: 'haiku', 'merge-start': 'haiku', merge: 'haiku', push: 'haiku', finish: 'haiku', recommend: 'sonnet' }
 async function run(name, r, args = r?.id) {
   const calls = []
   const agent = async (prompt, opts) => {
@@ -281,6 +297,24 @@ const checks = {
     const p = repo(); p.roles.scout = q.roles.scout
     assert.equal((await run('jodel', p)).status, 'ready')
   },
+  async '--pr pushes a ready branch and opens one pull request; a rebase updates it'() {
+    const r = repo()
+    let res = await run('jodel', r, '--pr bd-1'); assert.equal(res.pr, 'https://github.com/o/r/pull/1', JSON.stringify(res))
+    const pushed = () => r.sh('git ls-remote origin refs/heads/bead/bd-1').split('\t')[0]
+    assert.equal(pushed(), r.sh('git rev-parse bead/bd-1'))
+    const create = r.gh().find(c => c[1] === 'create')
+    assert.equal(create[create.indexOf('--title') + 1], 'bd-1: fix src')
+    assert.match(readFileSync(create[create.indexOf('--body-file') + 1], 'utf8'), /- src says good/)
+    r.peer('echo y > other') // the base moves, so the branch is rebased and must be overwritten
+    res = await run('jodel', r, '--pr bd-1'); assert.equal(res.pr, 'https://github.com/o/r/pull/1', JSON.stringify(res))
+    assert.equal(pushed(), r.sh('git rev-parse bead/bd-1')); assert.equal(r.gh().filter(c => c[1] === 'create').length, 1)
+  },
+  async '--pr publishes nothing without the flag, or when it would include unpushed commits'() {
+    const r = repo(); r.sh('echo local > local; git add -A; git commit -qm local')
+    let res = await run('jodel', r); assert.deepEqual([res.status, res.calls.includes('pr')], ['ready', false])
+    res = await run('jodel', r, '--pr bd-1'); assert.equal(res.pr, undefined); assert.match(res.what_next, /not on origin/)
+    assert.equal(r.sh(`git ls-remote origin 'refs/heads/bead/*'`), ''); assert.deepEqual(r.gh(), [])
+  },
   async 'scout: reads the issue file, searches the worktree, runs once, and may fail'() {
     const r = repo(); const { plan } = r.roles; const prompts = []
     r.roles.plan = (t, prompt) => { prompts.push(prompt); if (prompts.length === 1) throw new Error('API error'); return plan(t) }
@@ -470,14 +504,14 @@ const checks = {
   async 'the next values in both workflows are exactly the ones bead.mjs can print'() {
     const tool = readFileSync(join(ROOT, '.claude/skills/bead-state/bead.mjs'), 'utf8')
     const printable = new Set([...tool.matchAll(/next: ([^}\n]*)/g)].flatMap(m => [...m[1].replace(/\([^)]*\)/g, '').matchAll(/'([a-z]+)'/g)].map(v => v[1])))
-    for (const name of ['jodel', 'jodel-merge']) {
+    for (const name of ['jodel-run', 'jodel-merge']) {
       const listed = readFileSync(join(ROOT, '.claude/workflows', `${name}.js`), 'utf8').match(/next: \{ type: 'string', enum: \[([^\]]*)\] \}/)
       assert(listed, `${name}.js: the SUMMARY schema has no enum for next`)
       assert.deepEqual(sorted([...listed[1].matchAll(/'([a-z]+)'/g)].map(v => v[1])), sorted(printable), name)
     }
   },
   async 'the step prompts say next is copied from the tool output, not from the command run'() {
-    for (const name of ['jodel', 'jodel-merge']) assert.match(readFileSync(join(ROOT, '.claude/workflows', `${name}.js`), 'utf8'), /printed[^\n]*not the command you ran/, name)
+    for (const name of ['jodel-run', 'jodel-merge']) assert.match(readFileSync(join(ROOT, '.claude/workflows', `${name}.js`), 'utf8'), /printed[^\n]*not the command you ran/, name)
   },
   async 'a red suite is run once more: a green repeat proceeds, and the gate records the flake for the reviewer'() {
     const r = repo(); const { plan, review } = r.roles; let seen
