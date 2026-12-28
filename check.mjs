@@ -48,7 +48,7 @@ function repo(id = 'bd-1', base = 'master') {
   // Default behaviour of each role; scenarios override single steps.
   r.roles = {
     start: (_, prompt) => { const p = prompted(prompt, /^node ~.*/m); assert(p.stdout, p.stderr); return JSON.parse(p.stdout) },
-    scout: (_, prompt) => { r.scouted = prompt; return 'src:1 holds the value' },
+    scout: (_, prompt) => { r.scouted = prompt; return { notes: 'src:1 holds the value', tiny: false } },
     plan: run => r.tool('plan', run, { skip: { recommend: 'no-challenge', reason: 'small', files_to_change: ['src'], edits_existing_tests: false, public_behavior: false, reproduced: true }, criteria: ['src says good'], approach: 'edit src', test_command: 'bash run.sh', test_paths: ['tests'], property_tests: 'none: no math or parsing' }),
     tests: run => {
       if (r.tool('show').requested_work?.type === 'review') return r.tool('tests', run, { none: 'no finding needs a test' })
@@ -269,6 +269,17 @@ const checks = {
     assert.match(r.tool('stop', '', { reason: 'x' }).error, /run id missing.*stop bd-1 <run>/)
     assert.match(r.tool('review', old, { pass: true, test_diff_ok: true, findings: [] }).error, /not allowed now; next is tests/)
     r.tool('start'); assert.match(r.tool('stop', old, { reason: 'x' }).error, /superseded/)
+  },
+  async 'a tiny change stops after the scout; --anyway runs it, and doubt does not stop'() {
+    const r = repo(); r.roles.scout = () => ({ notes: 'n', tiny: true, file: 'src', cause: 'typo' })
+    let res = await run('jodel', r, 'bd-1 keep it short')
+    assert.equal(res.reason, 'looks_tiny'); assert.equal(res.report, 'src: typo'); assert.deepEqual(res.calls, ['start', 'scout'])
+    assert.match(res.what_next, /\/jodel --anyway bd-1 keep it short$/)
+    res = await run('jodel', r, '--anyway --base master bd-1'); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const q = repo(); q.roles.scout = () => ({ notes: 'n', tiny: true }) // no file or cause named
+    assert.equal((await run('jodel', q, '--base master --anyway bd-1')).status, 'ready')
+    const p = repo(); p.roles.scout = q.roles.scout
+    assert.equal((await run('jodel', p)).status, 'ready')
   },
   async 'scout: reads the issue file, searches the worktree, runs once, and may fail'() {
     const r = repo(); const { plan } = r.roles; const prompts = []

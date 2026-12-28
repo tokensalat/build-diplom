@@ -14,7 +14,7 @@ You get a commit to look at. Merging is a separate command that only you start. 
 
 | Command | What it does |
 | :- | :- |
-| `/jodel <issue>` | Works on the issue until a reviewed commit is in its worktree. Never pushes, opens a PR or merges. |
+| `/jodel <issue>` | Works on the issue until a reviewed commit is in its worktree. Never pushes, opens a PR or merges. Stops early if the change looks tiny. |
 | `/jodel -- <instruction>` | The same without an issue, so `bd` is not needed. |
 | `/jodel-merge <issue> [instructions]` | Merges that branch into your local base branch and cleans up. Pushes only if you ask. |
 
@@ -54,8 +54,11 @@ The first step uses the `~` path and later steps the absolute one, hence two rul
     /jodel bd-12
     /jodel bd-12 keep the public API as it is, and look at the parser first
     /jodel --base release-2 bd-12
+    /jodel --anyway bd-12
     /jodel -- add a --version flag to the CLI
     /jodel-merge bd-12
+
+**Tiny changes.** Before the first plan, the scout judges the size. If it is sure the cause is clear and the change is a few lines in one file, the run stops and tells you to fix it directly. `--anyway`, before the issue or `--`, runs it regardless. It is a guess by Haiku from a search.
 
 **Config file.** Optional `.claude/diplom.json` in the repository's main checkout. All keys are optional (`risky_paths` is described under [Judging runs](#judging-runs)):
 
@@ -85,7 +88,7 @@ Instructions can ask for three things: push the base branch afterwards, merge as
 
 ## How it works
 
-1. **Scout:** searches the code.
+1. **Scout:** searches the code, and stops the run if the change looks tiny.
 2. **Plan:** Opus challenges it once; a failed challenge sends it back.
 3. **Tests:** written first, and they must fail.
 4. **Code:** the coder may not change the tests.
@@ -104,7 +107,7 @@ The workflow scripts cannot touch files, so the gates live in `.claude/skills/be
 
 ### Scout
 
-`start` saves the output of `bd show` to `.claude/state/<issue>.issue.txt`, because the scout can only read and search. Its notes go into the planner's prompt as unchecked data and are not kept in the state file. It runs only while there is no plan. If it fails, planning goes on without it.
+`start` saves the output of `bd show` to `.claude/state/<issue>.issue.txt`, because the scout can only read and search. Its notes go into the planner's prompt as unchecked data and are not kept in the state file. It runs only while there is no plan, so a run that has one is never stopped as tiny. If it fails, planning goes on without it.
 
 ### Tests and review
 
@@ -144,13 +147,14 @@ What keeps agents out: the tool refuses without a real terminal and refuses in a
 
 ## When it stops
 
-Running the same command again resumes; finished steps are not redone. At a limit it stops again until you reset it.
+Running the same command again resumes; finished steps are not redone. At a limit it stops again until you reset it, and on `looks_tiny` until you add `--anyway`.
 
 | reason | what to do |
 | :- | :- |
 | `review_limit`, `later_review_limit`, `test_change_limit` | Read the report. Then reset the limit (above) and run `/jodel` again, or finish and merge by hand. To start over: remove the worktree, the `bead/<issue>` branch and the state file. |
 | `not_ready`, `merge_conflict`, `not_green`, `needs_review` | `/jodel-merge` left the base branch alone. Run `/jodel`, then `/jodel-merge`. |
 | `not_merged` | The local base branch could not be moved, usually because your checkout has changes in the same files. Commit or stash them, run `/jodel-merge` again. |
+| `looks_tiny` | Fix it directly, or run again with `--anyway`. If you fix it yourself, remove the worktree, the `bead/<issue>` branch and the state file. |
 | `unsupported_instructions` | Nothing happened. Ask only for push, squash or keep. |
 | `cleanup_incomplete` | Merged, but something is left, such as a dirty worktree. Fix it, run `/jodel-merge` again. |
 | anything else | A role gave up or a gate refused; the text says why. Fix it, run again. |
