@@ -412,7 +412,7 @@ const commands = {
     const { test } = config()
     need(!test || p.test_command === undefined, 'leave out test_command: .claude/diplom.json sets it')
     need((test || str(p.test_command)) && str(p.approach) && str(p.property_tests), 'test_command, approach and property_tests are required strings')
-    need(p.map === undefined || (mapOk(p.map) && JSON.stringify(p.map).length <= MAX_MAP), `map: a list of {file, lines?, functions?}, at most ${MAX_MAP} characters as JSON`)
+    need(p.map === undefined || (mapOk(p.map) && JSON.stringify(p.map).length <= MAX_MAP), `map: a list of {file, lines?, functions?} where file and lines are texts and functions is a text or a list of texts, at most ${MAX_MAP} characters as JSON`)
     need(p.probe === undefined || (probeOk(p.probe) && JSON.stringify(p.probe).length <= MAX_PROBE), `probe: {build_base, command, timeout_seconds: 1 to 60}, at most ${MAX_PROBE} characters as JSON`)
     requireClean()
     const s = gatedSuite([{ ...p, type: 'plan' }])
@@ -686,7 +686,7 @@ function fieldsOf(recs, step) {
   }
 }
 const mapOk = map => Array.isArray(map) && map.every(e => str(e?.file) && (e.lines === undefined || str(e.lines))
-  && (e.functions === undefined || (Array.isArray(e.functions) && e.functions.every(str))))
+  && (e.functions === undefined || str(e.functions) || (Array.isArray(e.functions) && e.functions.every(str))))
 const probeOk = p => str(p?.build_base) && str(p?.command) && Number.isInteger(p?.timeout_seconds) && p.timeout_seconds >= 1 && p.timeout_seconds <= 60
 if (!Object.hasOwn(commands, cmd ?? '')) refuse(`unknown command; one of: ${Object.keys(commands).join(' ')}`)
 commands[cmd]()

@@ -445,13 +445,17 @@ const checks = {
     const plan = { criteria: ['src says good'], approach: 'edit src', test_command: 'bash run.sh', test_paths: ['tests'], property_tests: 'none: no math or parsing' }
     const probe = { build_base: 'git worktree add ../base origin/master', command: 'bash run.sh', timeout_seconds: 60 }
     assert.match(r.tool('plan', token, { ...plan, map: [{ file: 'src', functions: ['x'.repeat(4001)] }] }).error, /map.*4000 characters/)
-    assert.match(r.tool('plan', token, { ...plan, map: [{ lines: '1-3' }] }).error, /map/)
+    assert.match(r.tool('plan', token, { ...plan, map: [{ lines: '1-3' }] }).error, /map: a list of \{file, lines\?, functions\?\}/)
+    assert.match(r.tool('plan', token, { ...plan, map: [{ file: 'src', functions: [1] }] }).error, /map/)
     assert.match(r.tool('plan', token, { ...plan, probe: { ...probe, timeout_seconds: 61 } }).error, /timeout_seconds/)
     assert.match(r.tool('plan', token, { ...plan, probe: { build_base: 'x', command: 'y' } }).error, /timeout_seconds/)
     assert.match(r.tool('plan', token, { ...plan, probe: { ...probe, command: 'y'.repeat(1001) } }).error, /probe/)
     assert(!r.tool('plan', token, { ...plan, map: [{ file: 'src', lines: '1-3', functions: ['main'] }], probe }).error)
     const saved = r.state().find(x => x.type === 'plan')
     assert.deepEqual(saved.probe, probe); assert.deepEqual(saved.map, [{ file: 'src', lines: '1-3', functions: ['main'] }])
+    // Planners often write the functions as one text.
+    const q = repo(); q.tool('start'); const map = [{ file: 'src', functions: 'main, helper' }]
+    assert.equal(q.tool('plan', q.state().findLast(x => x.type === 'run').run, { ...plan, map }).error, undefined)
   },
   async 'done takes optional changes, which reach the reviewer; malformed ones are refused'() {
     const r = repo(); const { review } = r.roles; let refused, reviewerSaw
