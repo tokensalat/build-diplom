@@ -8,7 +8,7 @@ A workflow for [Claude Code](https://claude.com/claude-code) that takes one issu
 
 An agent that writes the code, the tests and the verdict can weaken a test or call unfinished work done. Here these are separate jobs: one agent plans and writes tests that must fail first, another writes the code and may not change those tests, and a third reviews the result. A script, not an agent, runs the tests and decides which step comes next.
 
-You get a commit to look at. Merging is a separate command that only you start. An interrupted run resumes with the same command.
+You get a commit to look at, or with `--pr` a pull request. Merging is a separate command that only you start. An interrupted run resumes with the same command.
 
 ## Commands
 
@@ -59,9 +59,9 @@ The first step uses the `~` path and later steps the absolute one, hence two rul
     /jodel -- add a --version flag to the CLI
     /jodel-merge bd-12
 
-**Tiny changes.** Before the first plan, the scout judges the size. If it is sure the cause is clear and the change is a few lines in one file, the run stops and tells you to fix it directly. `--anyway`, before the issue or `--`, runs it regardless. It is a guess by Haiku from a search.
+**Tiny changes.** `/jodel` first judges from what your session already knows, without searching. If the fix is clearly tiny, it offers to make it directly and starts nothing. Otherwise, before the first plan, the scout judges the size. If it is sure the cause is clear and the change is a few lines in one file, the run stops and tells you to fix it directly. `--anyway`, before the issue or `--`, skips both checks. Both are guesses, the scout's one by Haiku from a search.
 
-**Pull request.** With `--pr`, a run that ends ready pushes `bead/<issue>` and opens a PR against the base branch. Its text is the issue title, the acceptance criteria and the coder's notes on the changes. A later run updates the branch and opens no second PR. If the branch started from local commits that are not on `origin`, nothing is published. You merge the PR on GitHub and close the issue yourself; `/jodel-merge` is for merging locally.
+**Pull request.** With `--pr`, a run that ends ready pushes `bead/<issue>` and opens a PR against the base branch. Its text is the issue title, the acceptance criteria and the coder's notes on the changes. It also works on an issue that is already ready. A later run updates the branch and opens no second PR. If the branch started from local commits that are not on `origin`, nothing is published. You merge the PR on GitHub and close the issue yourself; `/jodel-merge` is for merging locally.
 
 **Config file.** Optional `.claude/diplom.json` in the repository's main checkout. All keys are optional (`risky_paths` is described under [Judging runs](#judging-runs)):
 
@@ -87,7 +87,7 @@ The first step uses the `~` path and later steps the absolute one, hence two rul
     /jodel-merge bd-12 push it
     /jodel-merge bd-12 squash into one commit and keep the worktree
 
-Instructions can ask for three things: push the base branch afterwards, merge as one commit, keep the worktree. Anything else, such as opening a PR, force-pushing, skipping tests or another target branch, is refused before anything happens. To get a PR instead, push `bead/<issue>` and open it yourself.
+Instructions can ask for three things: push the base branch afterwards, merge as one commit, keep the worktree. Anything else, such as opening a PR, force-pushing, skipping tests or another target branch, is refused before anything happens. To get a PR instead, run `/jodel --pr <issue>`.
 
 ## How it works
 
@@ -97,13 +97,14 @@ Instructions can ask for three things: push the base branch afterwards, merge as
 4. **Code:** the coder may not change the tests.
 5. **Review:** by Opus.
 6. **Rebase:** only if the base moved.
+7. **Pull request:** only with `--pr`.
 
 | Role | Model | Agent |
 | :- | :- | :- |
 | Search the code before the first plan | Haiku | `scout` (read-only) |
 | Plan, tests, decisions on a stuck coder, next issue | Sonnet | `bead-planner` |
 | Implement and fix | Haiku | `bead-coder` (skills `bead-state`, `bead-coding`) |
-| Rebase, merge, clean-up, push | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
+| Rebase, merge, clean-up, push, pull request | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
 | Challenge the plan, review | Opus | `bead-reviewer` (no Edit or Write tool) |
 
 The workflow scripts cannot touch files, so the gates live in `.claude/skills/bead-state/bead.mjs`. It derives the next step from the state file plus git, and refuses any step out of order.
@@ -223,7 +224,7 @@ To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pa
     node check.mjs
     node --test .claude/skills/bead-state/bead.test.mjs
 
-Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with a fake `bd`.
+Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with a fake `bd` and `gh`.
 
 ## License
 
