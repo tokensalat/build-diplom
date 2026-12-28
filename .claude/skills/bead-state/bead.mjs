@@ -100,12 +100,11 @@ const rebasing = () => ['rebase-merge', 'rebase-apply'].some(d => existsSync(git
 const requireClean = () => { const s = git('status', '--porcelain'); if (s) refuse(`worktree is not clean; commit your change or delete stray files:\n${s}`) }
 // The tree a purely mechanical move of `commit` from oldBase to the current base would give.
 const movedTree = (commit, oldBase) => sh('git', ['merge-tree', '--write-tree', `--merge-base=${oldBase}`, commit, forkPoint()], { cwd: WT, ok: [0, 1] }).stdout.split('\n')[0]
-// Test files whose content is not what the planner committed and no approval covers.
+// Test files whose content is not what the planner committed.
 // ponytail: per file. Tests living inside source files are invisible here; only Opus sees those.
 function unapproved(recs) {
   const t = last(recs, 'tests'), p = last(recs, 'plan')
-  const allowed = p.allowed_test_edits.map(e => e.file)
-  return names(git('diff', '--no-renames', '--name-only', '-z', movedTree(t.commit, t.base), 'HEAD', '--', ...p.test_paths)).filter(f => !allowed.includes(f))
+  return names(git('diff', '--no-renames', '--name-only', '-z', movedTree(t.commit, t.base), 'HEAD', '--', ...p.test_paths))
 }
 // The latest tests step may name its own command, so that the new test files it adds are run too.
 // A configured "test" replaces whatever the records name.
@@ -394,7 +393,7 @@ const commands = {
     need(s.green, `the gate tests must pass before any change, or "tests fail first" proves nothing:\n${s.tail}`)
     // Only the first plan is challenged, so only that one says whether the challenge could have been skipped.
     append('plan', { ...pick(p, ['criteria', 'approach', 'test_command', 'test_paths', 'property_tests', 'map', 'probe']),
-      ...(!last(recs, 'plan') && { skip: skipRecord(p, p.skip) }), allowed_test_edits: [], notes: [] })
+      ...(!last(recs, 'plan') && { skip: skipRecord(p, p.skip) }), notes: [] })
   },
   challenge() {
     guard('challenge'); const c = input()
@@ -461,7 +460,7 @@ const commands = {
     need(v.findings.every(f => str(f?.problem)), 'every finding needs a problem')
     need((v.followups ?? []).every(f => str(f?.title) && str(f?.description)), 'every follow-up needs title and description')
     requireClean()
-    const findings = [...v.findings, ...unapproved(recs).map(file => ({ file, problem: 'test file changed without an approved plan entry' }))]
+    const findings = [...v.findings, ...unapproved(recs).map(file => ({ file, problem: 'test file changed after the planner committed it' }))]
     if (!v.test_diff_ok && !findings.length) refuse('test_diff_ok is false: say why in findings')
     const pass = v.pass && v.test_diff_ok && !findings.length
     if (pass) fetchBase()
@@ -573,9 +572,9 @@ const READS = {
 }
 // The plan fields a step reads; a step not listed here reads the whole plan.
 const PLAN_FIELDS = {
-  code: ['criteria', 'approach', 'test_command', 'test_paths', 'allowed_test_edits', 'notes'],
-  decide: ['criteria', 'test_paths', 'notes', 'allowed_test_edits'],
-  review: ['criteria', 'property_tests', 'test_command', 'test_paths', 'allowed_test_edits', 'notes'],
+  code: ['criteria', 'approach', 'test_command', 'test_paths', 'notes'],
+  decide: ['criteria', 'test_paths', 'notes'],
+  review: ['criteria', 'property_tests', 'test_command', 'test_paths', 'notes'],
 }
 // Full sections for `show <issue> <section>`, as recorded.
 const SECTIONS = {

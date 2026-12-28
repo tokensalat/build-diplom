@@ -15,7 +15,7 @@ user-invocable: false
 
 ## Tests are not yours
 
-Everything under the plan's `test_paths` is read-only for you, new files included, except for the edits listed in `allowed_test_edits`. Make those exactly as written, no more.
+Everything under the plan's `test_paths` is read-only for you, new files included.
 
 If a test must change or be added:
 1. Do not edit it. To undo an accidental edit: `git checkout <approved_test_tree> -- <file>`, or delete the file if it is not in that tree, then commit.

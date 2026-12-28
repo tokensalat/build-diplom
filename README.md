@@ -4,7 +4,11 @@
 >
 > Frei nach Loriot
 
-A workflow for [Claude Code](https://claude.com/claude-code) that takes one issue to a reviewed commit in its own git worktree. Several agents plan, test, implement and review it, and a script checks every step. Merging is a separate command that only you start.
+A workflow for [Claude Code](https://claude.com/claude-code) that takes one issue to a reviewed commit in its own git worktree.
+
+An agent that writes the code, the tests and the verdict can weaken a test or call unfinished work done. Here these are separate jobs: one agent plans and writes tests that must fail first, another writes the code and may not change those tests, and a third reviews the result. A script, not an agent, runs the tests and decides which step comes next.
+
+You get a commit to look at. Merging is a separate command that only you start. An interrupted run resumes with the same command.
 
 ## Commands
 
@@ -18,7 +22,7 @@ An issue is a [beads](https://github.com/gastownhall/beads) issue, read with `bd
 
 ## Install
 
-You need `node` 18+, `git` 2.40+, `bd`, and a repository with a remote `origin`.
+You need `node` 18+, `git` 2.40+, `bd` (not for `/jodel -- <instruction>`), and a repository with a remote `origin`.
 
     git clone https://github.com/tokensalat/build-diplom && cd build-diplom
     mkdir -p ~/.claude/workflows ~/.claude/agents ~/.claude/skills
@@ -32,6 +36,8 @@ Then start a new session, or run `/reload-skills`.
 - With `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude` everywhere here.
 - Do not also keep copies in a repository's own `.claude/`, or you run a mix of both.
 
+Nothing is added to a repository's tracked files. State and worktrees go to `.claude/state/` and `.claude/worktrees/` in its main checkout. If they are not ignored yet, the tool lists them in that clone's `.git/info/exclude`.
+
 ### Permissions
 
 Merge this into the existing `~/.claude/settings.json`; do not replace the file. The deny rule belongs to the reset below. The allow rules are optional and save prompts; replace `/home/you`.
@@ -42,8 +48,6 @@ Merge this into the existing `~/.claude/settings.json`; do not replace the file.
                   "Bash(node \"/home/you/.claude/skills/bead-state/bead.mjs\" *)"] } }
 
 The first step uses the `~` path and later steps the absolute one, hence two rules. You may also want to allow a repository's test command. The tool itself fetches, rebases, moves the local base branch on `/jodel-merge`, and runs `bd close` and `bd create`; a push is always a plain visible command.
-
-Nothing is added to a repository's tracked files. State and worktrees go to `.claude/state/` and `.claude/worktrees/` in its main checkout. If they are not ignored yet, the tool lists them in that clone's `.git/info/exclude`.
 
 ## Use
 
@@ -60,7 +64,7 @@ Nothing is added to a repository's tracked files. State and worktrees go to `.cl
 | Key | Effect |
 | :- | :- |
 | `base` | Works like `--base`, which wins over it. Fixed for an issue once its worktree exists. |
-| `setup` | Runs in each new worktree, and again after a rebase, to install what git does not carry, such as `node_modules`. Its output must be ignored by git. A failure stops the run. |
+| `setup` | Runs in each new worktree, and again after a rebase, to install what git does not carry, such as `node_modules`. Its output must be ignored by git. A failure in a new worktree stops the run. After a rebase, `/jodel` hands it to the coder and `/jodel-merge` stops with `not_green`. |
 | `test` | The gate test command, instead of the one the planner would pick. It must run new test files too. |
 | `build` | Runs before the tests at every gate. A failed build counts as red. |
 
@@ -84,7 +88,7 @@ Instructions can ask for three things: push the base branch afterwards, merge as
 1. **Scout:** searches the code.
 2. **Plan:** Opus challenges it once; a failed challenge sends it back.
 3. **Tests:** written first, and they must fail.
-4. **Code:** the coder may not change the tests without approval.
+4. **Code:** the coder may not change the tests.
 5. **Review:** by Opus.
 6. **Rebase:** only if the base moved.
 
@@ -140,7 +144,7 @@ What keeps agents out: the tool refuses without a real terminal and refuses in a
 
 ## When it stops
 
-Running the same command again always resumes; finished steps are not redone.
+Running the same command again resumes; finished steps are not redone. At a limit it stops again until you reset it.
 
 | reason | what to do |
 | :- | :- |
@@ -161,13 +165,14 @@ Do not run two workflows on one issue at once: the state file is protected, the 
 | :- | :- | :- |
 | `run`, `worktree` | tool | start of a run; worktree path and branch |
 | `guidance` | you | the extra text given to `/jodel` |
+| `task` | tool | the instruction of `/jodel -- <instruction>` |
 | `base` | tool | the branch given with `--base` |
-| `plan` | Sonnet | criteria, test command, `test_paths`, `allowed_test_edits`, notes, optional `map` and `probe`; the last one counts. The first one also has `skip` |
+| `plan` | Sonnet | criteria, test command, `test_paths`, notes, optional `map` and `probe`; the last one counts. The first one also has `skip` |
 | `challenge` | Opus | pass, findings on the plan |
 | `tests` | Sonnet | commit of the approved tests, its base, proof that they fail; or `none` with a reason |
 | `stuck` | Haiku | the coder's reason it cannot finish; may say a test is wrong |
 | `decision` | Sonnet | the planner's answer: `tests` (it changed the tests), `instruct` or `stop` |
-| `done` | Haiku | commit with green gate tests and no unapproved test edits; optional `changes` |
+| `done` | Haiku | commit with green gate tests and unchanged test files; optional `changes` |
 | `setup` | tool | a successful `setup` command and its duration |
 | `gate` | tool | HEAD and command of each green gate run; `flaky` holds the first run's tail when a rerun was needed |
 | `review` | Opus | commit, pass, summary if failed, findings, follow-ups |
@@ -202,12 +207,12 @@ To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pa
 
 ## Known limits
 
-- Test protection is per file. Tests inside source files are only checked by Opus. Approving an edit opens that file; Opus checks the content.
+- Test protection is per file. Tests inside source files are only checked by Opus.
 - An agent with a shell could forge the state file. The gates stop mistakes, not sabotage.
 
 ## Development
 
-node check.mjs
+    node check.mjs
     node --test .claude/skills/bead-state/bead.test.mjs
 
 Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with a fake `bd`.
