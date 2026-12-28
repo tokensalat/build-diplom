@@ -6,7 +6,7 @@ user-invocable: false
 
 # Coding a bead
 
-1. Run `show`. `requested_work` is your task: implement the plan, fix the findings of a failed review (the planner may have added tests for them: make those pass), follow the planner's instruction, or repair the suite after a rebase. A decision with action `tests` means the planner has already changed the tests: make them pass, and if they already do, run `done` without a new commit. If `requested_work` is absent, check the commits that are there and finish.
+1. Run `show`. `requested_work` is your task: implement the plan (after a `replan`, the new one, taking out what the old design added and the new one does not need), fix the findings of a failed review (the planner may have added tests for them: make those pass), follow the planner's instruction, or repair the suite after a rebase. A decision with action `tests` means the planner has already changed the tests: make them pass, and if they already do, run `done` without a new commit. If `requested_work` is absent, check the commits that are there and finish.
 2. Run `git status` and `git log` in WORKTREE: an earlier attempt may have left partial work. Continue it.
 3. Read the files you change and their callers in one batched call. `map` names where to start; it is an unverified lead. Make the smallest change that does the task properly, in the style of the code around it. Fix causes, not symptoms. Do not special-case the tests.
 4. Add a changelog entry if the project keeps a changelog.

@@ -257,6 +257,15 @@ const checks = {
     assert.match(seen[0], /without approval: tests\/new\.sh/); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(times(res, 'decide'), 1)
     assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code', 'decide', 'tests', 'code', 'review'])
   },
+  async 'after a replan the coder is asked for the new plan, not the findings against the old one'() {
+    const r = repo(); const { review, code } = r.roles; const asked = []
+    r.roles.review = t => r.count('review') < 2 ? r.tool('review', t, { pass: false, test_diff_ok: true, summary: `broken ${r.count('review') + 1}`, findings: [{ problem: 'broken', fix: 'patch it' }] }) : review(t)
+    r.roles.code = t => { asked.push(r.tool('show').requested_work); return code(t) }
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(times(res, 'plan'), 2)
+    assert.equal(asked[1].type, 'review') // one failed review: fix its findings
+    assert.equal(asked[2].type, 'replan'); assert.match(asked[2].work, /new plan/); assert.equal(asked[2].rejected, 'broken 2')
+    assert(!JSON.stringify(asked[2]).includes('patch it'))
+  },
   async 'a planner test change that leaves nothing to code: done needs no new commit'() {
     const r = repo(); const { tests } = r.roles; let out
     r.roles.code = t => {

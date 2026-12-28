@@ -654,8 +654,12 @@ const olderReview = r => ({
   files: [...new Set(r.findings.map(f => f.file).filter(Boolean))],
 })
 // The open work as the coder or planner reads it: a failed review by its summary and findings alone.
-function requestedWork(open) {
+function requestedWork(recs, open, step) {
   if (!open) return undefined
+  // A plan made after the failed review replaces its design, so its findings and suggested patches are not the task.
+  if (step === 'code' && open.type === 'review' && recs.findLastIndex(r => r.type === 'plan') > recs.indexOf(open)) {
+    return { type: 'replan', rejected: open.summary, work: 'implement the new plan until the tests pass; it replaces the rejected design, so remove the code it no longer needs instead of patching it' }
+  }
   if (open.type === 'tests') return 'implement the plan until the tests pass'
   if (open.type === 'review') return pick(open, ['type', 'head', 'summary', 'findings'])
   return without(open, ['ts', 'run', 'seq'])
@@ -670,7 +674,7 @@ function fieldsOf(recs, step) {
     plan: () => PLAN_FIELDS[step] ? pick(plan, PLAN_FIELDS[step]) : plan,
     previous_plan: () => pick(plan, ['criteria', 'approach', 'test_command', 'test_paths', 'probe']),
     challenge: () => last(recs, 'challenge'),
-    requested_work: () => requestedWork(open),
+    requested_work: () => requestedWork(recs, open, step),
     approved_test_tree: () => approving ? movedTree(tests.commit, tests.base) : undefined, // git diff <this> HEAD -- <test_paths> = edits since approval
     unapproved_test_edits: () => approving ? unapproved(recs) : undefined,
     map: () => plan?.map,
