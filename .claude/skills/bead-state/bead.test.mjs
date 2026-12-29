@@ -229,6 +229,13 @@ test('the first tests step is shown the notes of a passing challenge', t => {
   assert.equal(bead(b.repo, ['show', ID]).challenge.findings[0].problem, 'typed or expanded sides?')
 })
 
+test('the planner is shown the detail of a stuck coder', t => {
+  const b = startIssue(t)
+  toCode(b)
+  step(b, 'stuck', { reason: 'tests_wrong', detail: 'test 3 expects the wrong digits' })
+  assert.equal(bead(b.repo, ['show', ID]).open_stuck.detail, 'test 3 expects the wrong digits')
+})
+
 test('a replanned step is shown the previous plan without its property tests', t => {
   const b = startIssue(t)
   const probe = { build_base: 'HEAD', command: 'true', timeout_seconds: 5 }

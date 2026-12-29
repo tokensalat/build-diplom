@@ -450,7 +450,7 @@ const commands = {
   stuck() {
     guard('code'); const s = input()
     need(str(s.reason), 'reason: what you tried, what is missing, and any test you believe is wrong')
-    append('stuck', { reason: s.reason, head: head() })
+    append('stuck', { reason: s.reason, ...(str(s.detail) && { detail: s.detail }), head: head() })
   },
   // The planner's answer to a stuck coder: tests changes the tests itself, instruct gives the coder a
   // clearer instruction, stop ends the run.

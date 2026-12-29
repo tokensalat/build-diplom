@@ -23,7 +23,7 @@ Commands that take input read JSON on stdin. Use a quoted heredoc so the shell e
 | `plan` | `{criteria: [string], approach, test_command, test_paths: [git pathspec], property_tests}`; `property_tests` says which properties to test, or why none. Optional: `map: [{file, lines?, functions?}]` (`lines` a text, `functions` a text or a list; at most 4000 characters as JSON) and `probe: {build_base, command, timeout_seconds: 1 to 60}` (at most 1000 characters) |
 | `challenge` (reviewer) | `{pass, findings: [{problem, fix?}]}`. A failed challenge needs at least one finding, and sends the plan back once |
 | `tests` | `{evidence}`: which tests fail and why that is the right reason. Optional `test_command`: a non-empty string that runs the new test files too; it replaces the plan's for this and later gates. Optional `passes_already: true` after a failed review or a decision to change tests, for tests that only pin behaviour that already holds. After a failed review, `{none: reason}` if no test is needed |
-| `stuck` (coder) | `{reason}`: what you tried, what is missing, and any test you believe is wrong |
+| `stuck` (coder) | `{reason}`: what you tried, what is missing, and any test you believe is wrong. Optional `detail`: more of the same |
 | `decision` (planner) | `{action: tests, instruct or stop, reason, change}`. `change` is what the coder must do, or for `tests`, what the new tests cover |
 | `review` | `{pass, test_diff_ok, summary, findings: [{file, line, problem, fix}], followups: [{title, description}]}`. A failed review needs `summary`: what failed and the common cause, at most 600 characters |
 | `stop` | `{reason, detail}`: you cannot go on. Any role but the coder, which uses `stuck`. |
