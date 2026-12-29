@@ -570,6 +570,28 @@ const checks = {
     const res = await run('jodel', r)
     assert.equal(runs() - before, 2); assert.match(out.error, /gate tests are red/); assert.equal(res.reason, 'broken')
   },
+  async 'the planner proposes a split of a big issue, and names finite inputs for unchanged behaviour'() {
+    const text = readFileSync(join(ROOT, '.claude/agents/bead-planner.md'), 'utf8')
+    const plan = text.slice(text.indexOf('**plan**'), text.indexOf('**tests**'))
+    const item = n => plan.match(new RegExp(`^${n}\\. [\\s\\S]*?(?=^${n + 1}\\. |(?![\\s\\S]))`, 'm'))[0]
+    assert.deepEqual(plan.match(/^\d+(?=\. )/gm), ['1', '2', '3', '4', '5'], 'no step added')
+    assert.deepEqual(text.match(/^\*\*[\w-]+\*\*$/gm), ['**plan**', '**tests**', '**decide**'])
+    const split = item(4)
+    for (const re of [/split_proposed/, /`stop`/, /ship(ped)? separately/i, /useful and reviewable on its own/i, /no `?plan`?\b/i, /`detail`/,
+      /big or open-ended/i, /one review/i, // small related changes are planned together
+      /first plan/i, /previous_plan/, /`challenge`/, // never once a plan exists
+      /\/jodel <issue> do it whole/, /`?user_guidance`?|user guidance/i, /`task`/]) assert.match(split, re)
+    assert.doesNotMatch(split, /\d|\b(two|three|four|five|six|several|many)\b[^.]*\bcriteria\b|\bcriteria\b[^.]*\b(more than|at least)\b/i, 'no number as the trigger')
+    for (const re of [/unchanged/i, /finite set of inputs/i, /existing tests/i, /example files/i]) assert.match(item(1), re)
+  },
+  async 'a split_proposed stop records no plan, and a rerun with guidance plans again'() {
+    const r = repo(); const { plan } = r.roles; let seen
+    r.roles.plan = t => r.tool('stop', t, { reason: 'split_proposed', detail: 'part a; part b; /jodel bd-1 do it whole' })
+    let res = await run('jodel', r); assert.equal(res.reason, 'split_proposed', JSON.stringify(res)); assert.equal(r.count('plan'), 0)
+    r.roles.plan = t => { seen = r.tool('show').user_guidance; return plan(t) }
+    res = await run('jodel', r, 'bd-1 do it whole'); assert.equal(res.status, 'ready', JSON.stringify(res))
+    assert(res.calls.includes('plan')); assert.deepEqual(seen, ['do it whole'])
+  },
 }
 let failed = 0
 for (const [name, f] of Object.entries(checks)) {
