@@ -35,7 +35,7 @@ function repo(id = 'bd-1', base = 'master') {
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: fake, HOME: home, CLAUDE_CODE_CHILD_SESSION: '',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
   const sh = (c, cwd = main) => execFileSync('bash', ['-ec', c], { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  cpSync(join(ROOT, '.claude'), join(home, '.claude'), { recursive: true })
+  cpSync(join(ROOT, '.claude'), join(home, '.claude'), { recursive: true, filter: f => !['state', 'worktrees'].some(d => f === join(ROOT, '.claude', d)) }) // this repo's own runs
   sh(`git init -q --bare ../origin.git; git init -q -b ${base}; git remote add origin "$(realpath ../origin.git)"; mkdir tests
     echo bad > src; echo x > other; printf '# Log\\n\\n- old\\n' > CHANGELOG.md
     echo 'test -f src' > tests/base.sh; echo 'for t in tests/*.sh; do bash $t || exit 1; done' > run.sh
