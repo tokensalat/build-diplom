@@ -581,7 +581,7 @@ const checks = {
       /big or open-ended/i, /one review/i, // small related changes are planned together
       /first plan/i, /previous_plan/, /`challenge`/, // never once a plan exists
       /\/jodel <issue> do it whole/, /`?user_guidance`?|user guidance/i, /`task`/]) assert.match(split, re)
-    assert.doesNotMatch(split, /\d|\b(two|three|four|five|six|several|many)\b[^.]*\bcriteria\b|\bcriteria\b[^.]*\b(more than|at least)\b/i, 'no number as the trigger')
+    assert.doesNotMatch(split.replace(/^4\. /, ''), /\d|\b(two|three|four|five|six|several|many)\b[^.]*\bcriteria\b|\bcriteria\b[^.]*\b(more than|at least)\b/i, 'no number as the trigger')
     for (const re of [/unchanged/i, /finite set of inputs/i, /existing tests/i, /example files/i]) assert.match(item(1), re)
   },
   async 'a split_proposed stop records no plan, and a rerun with guidance plans again'() {
