@@ -468,7 +468,10 @@ const commands = {
     need(changes === undefined || (typeof changes === 'string' && changes.length <= MAX_CHANGES), `changes: text, at most ${MAX_CHANGES} characters`)
     requireClean()
     // After a planner's test change the code may already be right; the gate below decides.
-    need(t?.action === 'tests' || head() !== startOf(recs, t), 'no new commit since this work was asked for; if nothing can be changed, record "stuck"')
+    // Likewise when the tests step already changed every file a failed review named, as for a finding about a test.
+    const tested = t?.type === 'review' ? names(git('diff', '--no-renames', '--name-only', '-z', t.head, startOf(recs, t))) : []
+    const answered = t?.type === 'review' && t.findings.every(f => tested.includes(f.file))
+    need(t?.action === 'tests' || answered || head() !== startOf(recs, t), 'no new commit since this work was asked for; if nothing can be changed, record "stuck"')
     const bad = unapproved(recs)
     need(!bad.length, `test files changed without approval: ${bad}. Restore them (see "show") and record "stuck" if a test must change.`)
     const s = gatedSuite(recs)

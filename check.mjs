@@ -280,6 +280,26 @@ const checks = {
     }
     const res = await run('jodel', r); assert.equal(out.error, undefined); assert.equal(res.status, 'ready', JSON.stringify(res))
   },
+  async 'a review finding only about a test: done needs no new commit once the tests step changed that file'() {
+    for (const [file, ok] of [['tests/new.sh', true], ['src', false]]) {
+      const r = repo(); const { tests, code, review } = r.roles; let out
+      r.roles.review = t => r.count('review') ? review(t) : r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'test too big', findings: [{ file, problem: 'cannot be maintained' }] })
+      r.roles.tests = t => {
+        if (r.tool('show').requested_work?.type !== 'review') return tests(t)
+        r.commit(`echo 'grep -q "^good" src' > tests/new.sh`, 'tests')
+        return r.tool('tests', t, { evidence: 'the smaller test pins the same', passes_already: true })
+      }
+      r.roles.code = t => {
+        if (!r.count('review')) return code(t)
+        out = r.tool('done', t)
+        return out.error ? r.tool('stuck', t, { reason: 'nothing to commit' }) : out
+      }
+      r.roles.decide = t => r.tool('decision', t, { action: 'stop', reason: 'refused' })
+      const res = await run('jodel', r)
+      assert.equal(res.status, ok ? 'ready' : 'stopped', JSON.stringify(res))
+      if (!ok) assert.match(out.error, /no new commit/)
+    }
+  },
   async 'a stuck coder: stuck rounds are limited to two; a third ends the run; the coder cannot stop'() {
     const r = repo(); let coderStop
     r.roles.code = t => { coderStop = r.tool('stop', t, { reason: 'x' }).error; return r.tool('stuck', t, { reason: 'the test is wrong' }) }

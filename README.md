@@ -115,7 +115,7 @@ The workflow scripts cannot touch files, so the gates live in `.claude/skills/be
 
 ### Tests and review
 
-A review finding blocks only if it is a regression, an unmet plan criterion, or an unapproved or weakened test. A failed review records a summary.
+A review finding blocks only if it is a regression, an unmet plan criterion, an unapproved or weakened test, or a concrete quality fault: a result that is right only by accident, a copy of an existing helper's logic, a test that cannot reasonably be maintained, or a change the task does not need. A failed review records a summary.
 
 The gate tests are the plan's `test_command`, which is not the full suite unless the plan says so. The tests step may replace it so that new test files are run.
 
