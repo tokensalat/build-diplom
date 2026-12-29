@@ -233,6 +233,8 @@ function report(recs) {
   for (const r of recs) if (r.type === 'reset') out.push(`limits reset by hand: ${r.ts} after ${r.limit}`)
   if (last(recs, 'finished')) for (const r of recs) if (r.type === 'followup') out.push(`follow-up filed: ${r.bead}: ${r.title}`)
   if (last(recs, 'finished') && taskOf(recs)) for (const f of followups(recs)) out.push(`follow-up, not filed: ${f.title}: ${f.description}`)
+  // With --pr nobody runs /jodel-merge, which would file these, so a ready run lists them.
+  if (next(recs).next === 'ready') for (const f of followups(recs)) out.push(`follow-up: ${f.title}: ${f.description}`)
   return out.join('\n').slice(0, 6000)
 }
 

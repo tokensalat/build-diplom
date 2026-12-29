@@ -236,6 +236,15 @@ test('the planner is shown the detail of a stuck coder', t => {
   assert.equal(bead(b.repo, ['show', ID]).open_stuck.detail, 'test 3 expects the wrong digits')
 })
 
+test('a ready run lists the follow-ups of its reviews', t => {
+  const b = startIssue(t)
+  toCode(b)
+  codeAndDone(b)
+  const out = b.call('review', { pass: true, test_diff_ok: true, findings: [], followups: [{ title: 'later', description: 'tidy up' }] })
+  assert.equal(out.next, 'ready')
+  assert.match(out.report, /^follow-up: later: tidy up$/m)
+})
+
 test('a replanned step is shown the previous plan without its property tests', t => {
   const b = startIssue(t)
   const probe = { build_base: 'HEAD', command: 'true', timeout_seconds: 5 }
