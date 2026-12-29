@@ -214,6 +214,12 @@ A missing or malformed value is a veto. List the paths in the config file, for e
 
 To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pass: false`; count passes that still have findings separately. Switch skipping on only after 30 such runs without a miss (that still allows a miss rate of about 10%). A plan without `skip` is no data.
 
+## Run statistics
+
+    node stats.mjs <repo>...
+
+One tab-separated row per issue in each repo's `.claude/state`: outcome, reviews, failed reviews, stucks, minutes. Under each row, tokens per model from the workflow agent transcripts of the sessions named in its `run` records (under `$CLAUDE_CONFIG_DIR`, else `~/.claude`). An agent counts for an issue only if its own prompt has the line `Issue <id>, step "`; the scout's prompt has none, so it is not counted. `unknown` means the data is missing, not zero. Nothing is written.
+
 ## Known limits
 
 - Test protection is per file. Tests inside source files are only checked by Opus.
@@ -223,6 +229,7 @@ To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pa
 
     node check.mjs
     node --test .claude/skills/bead-state/bead.test.mjs
+    node --test stats.test.mjs
 
 Needs Linux `script` (util-linux) to give the reset a terminal. Runs both scripts with a stubbed `agent()` against the real `bead.mjs` and real git, with a fake `bd` and `gh`.
 
