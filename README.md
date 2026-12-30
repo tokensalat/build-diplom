@@ -31,7 +31,7 @@ You need `node` 18+, `git` 2.40+, `bd` (not for `/jodel -- <instruction>`), and 
 Then start a new session, or run `/reload-skills`.
 
 - **On the Pro plan, turn on "Dynamic workflows" in `/config`**, or `/jodel` cannot run. It is a small skill that starts the `jodel-run` workflow.
-- To upgrade, first delete the old `bead*`, `diplom*` and `jodel*` files in the three folders, because `-n` skips existing files. This also removes the former `/bead` commands.
+- To upgrade, first delete the old `bead*`, `coding-rules`, `diplom*`, `guided-coder` and `jodel*` files in the three folders, because `-n` skips existing files. This also removes the former `/bead` commands.
 - If you already have a `scout.md`, keep it; `/jodel` uses yours.
 - With `CLAUDE_CONFIG_DIR`, use that directory instead of `~/.claude` everywhere here.
 - Do not also keep copies in a repository's own `.claude/`, or you run a mix of both.
@@ -92,7 +92,7 @@ Instructions can ask for three things: push the base branch afterwards, merge as
 ## How it works
 
 1. **Scout:** searches the code, and stops the run if the change looks tiny.
-2. **Plan:** Opus challenges it once; a failed challenge sends it back.
+2. **Plan:** Opus challenges it; a failed challenge sends it back, the revised plan is challenged too, and a second failure stops the run. It also fails a plan that builds a second path next to code that could be extended. Defects the planner sees and leaves out become follow-ups.
 3. **Tests:** written first, and they must fail.
 4. **Code:** the coder may not change the tests.
 5. **Review:** by Opus.
@@ -103,9 +103,11 @@ Instructions can ask for three things: push the base branch afterwards, merge as
 | :- | :- | :- |
 | Search the code before the first plan | Haiku | `scout` (read-only) |
 | Plan, tests, decisions on a stuck coder, next issue | Sonnet | `bead-planner` |
-| Implement and fix | Haiku | `bead-coder` (skills `bead-state`, `bead-coding`) |
+| Implement and fix | Haiku | `bead-coder` (skills `bead-state`, `coding-rules`, `bead-coding`) |
 | Rebase, merge, clean-up, push, pull request | Haiku | `bead-pr` (skills `bead-state`, `bead-shipping`) |
 | Challenge the plan, review | Opus | `bead-reviewer` (no Edit or Write tool) |
+
+The `coding-rules` skill holds the quality rules that the coder and reviewer share, with one guide per language next to it (so far `ts.md` for TypeScript and JavaScript). `bead.mjs` picks the guides by file name. To use the same rules outside `/jodel`, start the `guided-coder` agent. To add a language, write its guide and add one line to `guides.mjs`.
 
 The workflow scripts cannot touch files, so the gates live in `.claude/skills/bead-state/bead.mjs`. It derives the next step from the state file plus git, and refuses any step out of order.
 
@@ -133,7 +135,8 @@ Opus passed exactly this commit (or it was rebased without any change of its own
 
 Counted per issue:
 
-- 3 Opus reviews up to the first pass. After two failed ones the planner plans again with a different design.
+- 3 Opus reviews up to the first pass. After two failed ones the planner plans again with a different design. A failed review that names only a changelog, readme or docs page goes straight to the coder and does not count towards that.
+- 1 failed plan challenge. A second one stops the run.
 - 2 Opus reviews after it. They cover every change made then: conflicts or breakage from a rebase. Unused reviews do not carry over.
 - 2 stuck rounds. A coder that cannot finish records `stuck`; the planner decides each one. The third stops the run.
 
@@ -212,7 +215,7 @@ Besides the state file:
 
 A missing or malformed value is a veto. List the paths in the config file, for example `{ "risky_paths": ["src/parser/", "src/simplify"] }`; `[]` means none.
 
-To decide, look only at runs with `vetoes: []`. A miss is a `challenge` with `pass: false`; count passes that still have findings separately. Switch skipping on only after 30 such runs without a miss (that still allows a miss rate of about 10%). A plan without `skip` is no data.
+To decide, look only at runs with `vetoes: []`. A miss is a first `challenge` with `pass: false`; count passes that still have findings separately. Switch skipping on only after 30 such runs without a miss (that still allows a miss rate of about 10%). A plan without `skip` is no data.
 
 ## Run statistics
 

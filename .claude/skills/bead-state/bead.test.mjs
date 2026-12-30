@@ -101,11 +101,21 @@ function codeAndDone(b, { empty = false } = {}) {
   assert.equal(step(b, 'done'), 'review')
 }
 
-test('a failed challenge sends the plan back once, and the revised plan goes to tests', t => {
+test('a failed challenge sends the plan back, and the revised plan is challenged too', t => {
   const b = startIssue(t)
   assert.equal(step(b, 'plan', PLAN), 'challenge')
   assert.equal(step(b, 'challenge', FAILED_CHALLENGE), 'plan')
-  assert.equal(step(b, 'plan', PLAN), 'tests')
+  assert.equal(step(b, 'plan', PLAN), 'challenge')
+  assert.equal(bead(b.repo, ['show', ID]).challenge.pass, false)
+  assert.equal(step(b, 'challenge', { pass: true, findings: [] }), 'tests')
+})
+
+test('a second failed challenge stops the run', t => {
+  const b = startIssue(t)
+  step(b, 'plan', PLAN)
+  step(b, 'challenge', FAILED_CHALLENGE)
+  step(b, 'plan', PLAN)
+  assert.equal(step(b, 'challenge', FAILED_CHALLENGE), 'stop')
 })
 
 test('a passed challenge goes straight to tests', t => {

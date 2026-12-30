@@ -267,10 +267,12 @@ const checks = {
     assert(!JSON.stringify(asked[2]).includes('patch it'))
   },
   async 'a planner test change that leaves nothing to code: done needs no new commit'() {
-    const r = repo(); const { tests } = r.roles; let out
+    const r = repo(); const { tests } = r.roles; let out, dirty
     r.roles.code = t => {
       if (r.count('stuck')) return (out = r.tool('done', t))
-      r.commit('echo good > src'); return r.tool('stuck', t, { reason: 'tests/new.sh is wrong' })
+      // Uncommitted code would block the planner's tests step, which needs a clean worktree.
+      r.sh('echo good > src', r.wt); dirty = r.tool('stuck', t, { reason: 'tests/new.sh is wrong' }).error
+      r.commit('true'); return r.tool('stuck', t, { reason: 'tests/new.sh is wrong' })
     }
     r.roles.decide = t => r.tool('decision', t, { action: 'tests', reason: 'the test was wrong', change: 'src must say good' })
     r.roles.tests = t => {
@@ -278,7 +280,21 @@ const checks = {
       r.commit(`echo 'grep -qx good src' > tests/new.sh`, 'tests')
       return r.tool('tests', t, { evidence: 'the corrected test pins src as good', passes_already: true })
     }
-    const res = await run('jodel', r); assert.equal(out.error, undefined); assert.equal(res.status, 'ready', JSON.stringify(res))
+    const res = await run('jodel', r); assert.match(dirty, /not clean/); assert.equal(out.error, undefined); assert.equal(res.status, 'ready', JSON.stringify(res))
+  },
+  async 'reviews that fail on the changelog alone go straight to the coder and never replan'() {
+    const r = repo(); const { review } = r.roles
+    r.roles.review = t => r.count('review') < 2 ? r.tool('review', t, { pass: false, test_diff_ok: true, summary: 'entry wrong', findings: [{ file: 'CHANGELOG.md', problem: 'states the rule backwards' }] }) : review(t)
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res))
+    assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'tests', 'code', 'review', 'code', 'review', 'code', 'review'])
+  },
+  async 'a second failed challenge stops the run and reports the findings'() {
+    const r = repo()
+    r.roles.challenge = t => r.tool('challenge', t, { pass: false, findings: [{ problem: r.count('challenge') ? 'root cause missed' : 'parallel path' }] })
+    const res = await run('jodel', r); assert.equal(res.reason, 'challenge_limit', JSON.stringify(res))
+    assert.match(res.report, /failed challenge 1: parallel path\nfailed challenge 2: root cause missed/)
+    assert.deepEqual(res.calls, ['start', 'scout', 'plan', 'challenge', 'plan', 'challenge'])
+    assert.deepEqual((await run('jodel', r)).calls, ['start'], 'a rerun stays stopped')
   },
   async 'a review finding only about a test: done needs no new commit once the tests step changed that file'() {
     for (const [file, ok] of [['tests/new.sh', true], ['src', false]]) {
@@ -299,6 +315,32 @@ const checks = {
       assert.equal(res.status, ok ? 'ready' : 'stopped', JSON.stringify(res))
       if (!ok) assert.match(out.error, /no new commit/)
     }
+  },
+  async 'language guides: chosen by file name, shown to coder and reviewer only'() {
+    for (const [file, fits] of [['a.ts', true], ['a.tsx', true], ['a.mjs', true], ['a.css', false], ['a.json', false]]) {
+      const r = repo(); const { code, review, plan } = r.roles; const seen = {}
+      r.roles.plan = t => { const out = plan(t); seen.plan = r.tool('show').guides; return out }
+      r.roles.code = t => { r.commit(`echo x > ${file}`); seen.code = r.tool('show').guides; return code(t) }
+      r.roles.review = t => { seen.review = r.tool('show').guides; return review(t) }
+      assert.equal((await run('jodel', r)).status, 'ready')
+      assert.equal(seen.plan, undefined)
+      for (const step of ['code', 'review']) assert.equal(!!seen[step]?.[0].startsWith('# TypeScript'), fits, `${step} ${file}`)
+    }
+    const cli = spawnSync('node', [join(ROOT, '.claude/skills/coding-rules/guides.mjs'), 'x.ts'], { encoding: 'utf8' })
+    assert.match(cli.stdout, /^# TypeScript/)
+  },
+  async 'follow-ups of the planner: kept across a replan, reported once and filed'() {
+    const r = repo(); const { plan, challenge } = r.roles
+    const note = { title: 'zero coefficient', description: 'wrong on base' }
+    assert.match(r.tool('start').next, /plan/)
+    r.roles.plan = t => {
+      if (r.count('plan')) return plan(t)
+      r.roles.challenge = t2 => r.count('challenge') ? challenge(t2) : r.tool('challenge', t2, { pass: false, findings: [{ problem: 'parallel path' }] })
+      return r.tool('plan', t, { criteria: ['src says good'], approach: 'edit src', test_command: 'bash run.sh', test_paths: ['tests'], property_tests: 'none', followups: [note] })
+    }
+    const res = await run('jodel', r); assert.equal(res.status, 'ready', JSON.stringify(res)); assert.equal(r.count('plan'), 2)
+    assert.equal(res.report.match(/follow-up: zero coefficient/g).length, 1)
+    assert.equal((await run('jodel-merge', r)).status, 'merged'); assert.deepEqual(r.world().filed, ['--title=zero coefficient', '--title=later'])
   },
   async 'a stuck coder: stuck rounds are limited to two; a third ends the run; the coder cannot stop'() {
     const r = repo(); let coderStop

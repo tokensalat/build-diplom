@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os'
 import { isatty } from 'node:tty'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { guides } from '../coding-rules/guides.mjs'
 
-const MAX_REVIEWS = 3, MAX_LATER_REVIEWS = 2, MAX_TEST_REQUESTS = 2
+const MAX_REVIEWS = 3, MAX_LATER_REVIEWS = 2, MAX_TEST_REQUESTS = 2, MAX_FAILED_CHALLENGES = 1
 const CHANGELOG = '[Cc][Hh][Aa][Nn][Gg][Ee][Ll][Oo][Gg]*'
 // Size caps in JSON characters, so that what agents read back stays short.
 const MAX_MAP = 4000, MAX_PROBE = 1000, MAX_CHANGES = 2000, MAX_SKIP = 2000
@@ -146,7 +147,7 @@ function used(recs) {
     test_requests: n(r => r.type === 'request' || r.type === 'stuck'), // a stuck coder is a test-change request; legacy requests count too
   }
 }
-const failedSinceReset = recs => recs.slice(recs.findLastIndex(r => r.type === 'reset') + 1).filter(r => r.type === 'review' && !r.pass).length
+const failedSinceReset = recs => recs.slice(recs.findLastIndex(r => r.type === 'reset') + 1).filter(r => r.type === 'review' && !r.pass && !docsOnly(r)).length
 const recordedHead = recs => last(recs, 'done', 'rebase')?.head
 // The head of the latest review, while it is still on this branch: a rebase leaves it behind.
 const lastReviewed = recs => { const h = last(recs, 'review')?.head; return h && isAncestor(h, head()) ? h : undefined }
@@ -160,7 +161,11 @@ function reviewedHead(recs) {
 }
 // A test round is open work that the planner answers with tests before the coder starts: a failed review,
 // or a planner decision that changes a test. Its tests are judged against the commit the work was asked for.
-const TEST_ROUND = t => t?.type === 'review' || (t?.type === 'decision' && t.action === 'tests')
+const TEST_ROUND = t => (t?.type === 'review' && !docsOnly(t)) || (t?.type === 'decision' && t.action === 'tests')
+// A failed review whose every finding is in a changelog, readme or docs page. No test can answer it and it
+// says nothing against the design: the coder gets it directly, and it does not count towards a replan.
+const DOC = /(^|\/)(CHANGELOG|README)(\.(md|mdx|rst|adoc|txt))?$|^docs\/.*\.(md|mdx|rst|adoc)$/i
+const docsOnly = r => r.findings.length > 0 && r.findings.every(f => DOC.test(f.file ?? ''))
 // The record that currently asks for a code change, if any.
 function todo(recs) {
   let t
@@ -179,13 +184,16 @@ const pendingStuck = recs => {
 }
 // The commit the requested work starts from: the tests the planner wrote for it, else the record itself.
 const startOf = (recs, t) => (t && recs.slice(recs.indexOf(t) + 1).findLast(r => r.type === 'tests')?.commit) ?? t?.commit ?? t?.head
-// Before the tests: a plan, one challenge of it, and a revised plan when the challenge failed.
+// Before the tests: a plan and a challenge of it. A failed challenge sends the plan back, and the revised
+// plan is challenged too; when that fails as well, the run stops.
 function beforeTests(recs) {
   const plan = last(recs, 'plan'), challenge = last(recs, 'challenge')
   if (!plan) return { next: 'plan' }
   if (!challenge) return { next: 'challenge' }
-  const replanned = recs.indexOf(plan) > recs.indexOf(challenge)
-  return !challenge.pass && !replanned ? { next: 'plan' } : { next: 'tests' }
+  if (challenge.pass) return { next: 'tests' }
+  if (recs.indexOf(plan) > recs.indexOf(challenge)) return { next: 'challenge' }
+  const failed = recs.slice(recs.findLastIndex(r => r.type === 'reset') + 1).filter(r => r.type === 'challenge' && !r.pass).length
+  return failed > MAX_FAILED_CHALLENGES ? stop('challenge_limit') : { next: 'plan' }
 }
 function next(recs) {
   const end = recs.at(-1)
@@ -200,7 +208,7 @@ function next(recs) {
   const spent = passed ? u.later_reviews >= MAX_LATER_REVIEWS && 'later_review_limit' : u.reviews >= MAX_REVIEWS && 'review_limit'
   if (t?.type === 'review' && spent) return stop(spent)
   // Two failed reviews before the first pass mean the approach is wrong: plan again rather than patch it.
-  if (t?.type === 'review' && !passed && failedSinceReset(recs) >= 2 && recs.findLastIndex(r => r.type === 'plan') < recs.indexOf(t)) return { next: 'plan' }
+  if (t?.type === 'review' && !docsOnly(t) && !passed && failedSinceReset(recs) >= 2 && recs.findLastIndex(r => r.type === 'plan') < recs.indexOf(t)) return { next: 'plan' }
   if (TEST_ROUND(t) && !recs.slice(recs.indexOf(t) + 1).some(r => r.type === 'tests')) return { next: 'tests' }
   if (t || h !== recordedHead(recs)) return { next: 'code' }
   if (!isAncestor(baseRef(), h)) return { next: 'rebase' }
@@ -212,7 +220,8 @@ function mergeNext(recs) {
   if (recs.at(-1).type === 'stop') return stop(recs.at(-1).reason)
   return { next: last(recs, 'merged') ? 'finish' : 'merge' }
 }
-const followups = recs => recs.flatMap(r => r.followups ?? [])
+// From plans and reviews; a replan or a later review may name the same one again.
+const followups = recs => [...new Map(recs.flatMap(r => r.followups ?? []).map(f => [f.title, f])).values()]
 
 function summary() {
   const recs = read(), merge = last(recs, 'run')?.workflow === 'merge', merged = last(recs, 'merged')
@@ -229,6 +238,9 @@ function report(recs) {
   for (const c of last(recs, 'plan')?.criteria ?? []) out.push(`criterion: ${c}`)
   if (recs.at(-1).type === 'stop' && recs.at(-1).detail) out.push(`detail: ${recs.at(-1).detail}`)
   if (rev && !rev.pass) for (const f of rev.findings) out.push(`last failed review: ${f.file ?? '-'}: ${f.problem}`)
+  // Every failed round, so that findings which contradict each other can be seen side by side.
+  if (last(recs, 'challenge')?.pass === false && !last(recs, 'tests')) recs.filter(r => r.type === 'challenge' && !r.pass)
+    .forEach((c, i) => { for (const f of c.findings) out.push(`failed challenge ${i + 1}: ${f.problem.slice(0, 600)}`) })
   if (st) out.push(`last stuck: ${st.reason}${pendingStuck(recs) ? ' (undecided)' : ''}`)
   for (const r of recs) if (r.type === 'reset') out.push(`limits reset by hand: ${r.ts} after ${r.limit}`)
   if (last(recs, 'finished')) for (const r of recs) if (r.type === 'followup') out.push(`follow-up filed: ${r.bead}: ${r.title}`)
@@ -267,6 +279,7 @@ function begin(workflow, options = {}) {
 function version() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '../..'), hash = createHash('sha256')
   for (const f of ['skills/bead-state/bead.mjs', 'skills/bead-state/SKILL.md', 'skills/bead-coding/SKILL.md', 'skills/bead-shipping/SKILL.md',
+    'skills/coding-rules/SKILL.md', 'skills/coding-rules/ts.md', 'skills/coding-rules/guides.mjs', 'agents/guided-coder.md',
     'skills/jodel/SKILL.md', 'workflows/jodel-run.js', 'workflows/jodel-merge.js', 'agents/bead-planner.md', 'agents/bead-coder.md', 'agents/bead-reviewer.md', 'agents/bead-pr.md', 'agents/scout.md']) {
     if (existsSync(join(root, f))) hash.update(f).update(readFileSync(join(root, f)))
   }
@@ -416,11 +429,12 @@ const commands = {
     need((test || str(p.test_command)) && str(p.approach) && str(p.property_tests), 'test_command, approach and property_tests are required strings')
     need(p.map === undefined || (mapOk(p.map) && JSON.stringify(p.map).length <= MAX_MAP), `map: a list of {file, lines?, functions?} where file and lines are texts and functions is a text or a list of texts, at most ${MAX_MAP} characters as JSON`)
     need(p.probe === undefined || (probeOk(p.probe) && JSON.stringify(p.probe).length <= MAX_PROBE), `probe: {build_base, command, timeout_seconds: 1 to 60}, at most ${MAX_PROBE} characters as JSON`)
+    need(p.followups === undefined || (Array.isArray(p.followups) && p.followups.every(f => str(f?.title) && str(f?.description))), 'followups: a list of {title, description}')
     requireClean()
     const s = gatedSuite([{ ...p, type: 'plan' }])
     need(s.green, `the gate tests must pass before any change, or "tests fail first" proves nothing:\n${s.tail}`)
     // Only the first plan is challenged, so only that one says whether the challenge could have been skipped.
-    append('plan', { ...pick(p, ['criteria', 'approach', 'test_command', 'test_paths', 'property_tests', 'map', 'probe']),
+    append('plan', { ...pick(p, ['criteria', 'approach', 'test_command', 'test_paths', 'property_tests', 'map', 'probe', 'followups']),
       ...(!last(recs, 'plan') && { skip: skipRecord(p, p.skip) }), notes: [] })
   },
   challenge() {
@@ -451,6 +465,7 @@ const commands = {
   },
   stuck() {
     guard('code'); const s = input()
+    requireClean() // the planner's tests step needs a clean worktree; uncommitted code would block it for good
     need(str(s.reason), 'reason: what you tried, what is missing, and any test you believe is wrong')
     append('stuck', { reason: s.reason, ...(str(s.detail) && { detail: s.detail }), head: head() })
   },
@@ -623,12 +638,12 @@ const commands = {
 // What `show` adds for each step, on top of user_guidance, worktree, base_branch and base. Empty values
 // are left out. A step not listed (plan, rebase, ready, stop) gets only those four.
 const READS = {
-  challenge: ['plan'],
+  challenge: ['plan', 'challenge'], // the second challenge sees what the first one found
   plan: ['challenge', 'earlier_findings', 'previous_plan'],
   tests: ['plan', 'challenge', 'requested_work', 'unapproved_test_edits'],
-  code: ['plan', 'requested_work', 'approved_test_tree', 'unapproved_test_edits', 'map'],
+  code: ['plan', 'requested_work', 'approved_test_tree', 'unapproved_test_edits', 'map', 'guides'],
   decide: ['plan', 'open_stuck', 'earlier_decisions'],
-  review: ['plan', 'approved_test_tree', 'unapproved_test_edits', 'earlier_findings', 'map', 'changes', 'gates', 'probe'],
+  review: ['plan', 'approved_test_tree', 'unapproved_test_edits', 'earlier_findings', 'map', 'changes', 'gates', 'probe', 'guides'],
 }
 // The plan fields a step reads; a step not listed here reads the whole plan.
 const PLAN_FIELDS = {
@@ -696,6 +711,9 @@ function fieldsOf(recs, step) {
     changes: () => last(recs, 'done')?.changes,
     gates: () => recs.filter(r => r.type === 'gate' && r.head === head()),
     probe: () => plan?.probe,
+    // Chosen here by file name, so that no agent decides whether a guide applies.
+    guides: () => guides([...(plan?.map ?? []).map(m => m.file), ...(last(recs, 'plan')?.skip?.files_to_change ?? []),
+      ...names(git('diff', '--name-only', '-z', forkPoint(), 'HEAD'))].map(String)),
   }
 }
 const mapOk = map => Array.isArray(map) && map.every(e => str(e?.file) && (e.lines === undefined || str(e.lines))

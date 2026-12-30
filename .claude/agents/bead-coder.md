@@ -5,6 +5,7 @@ model: haiku
 tools: Read, Grep, Glob, Bash, Edit, Write
 skills:
   - bead-state
+  - coding-rules
   - bead-coding
 ---
 
